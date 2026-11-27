@@ -150,11 +150,24 @@ export class SpaceEnvironment {
     geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
+    const spriteCanvas = document.createElement('canvas');
+    spriteCanvas.width = 64;
+    spriteCanvas.height = 64;
+    const sctx = spriteCanvas.getContext('2d');
+    const grad = sctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.35, 'rgba(210,240,255,0.75)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, 64, 64);
+    const dustTex = new THREE.CanvasTexture(spriteCanvas);
+
     const mat = new THREE.PointsMaterial({
-      size: 0.45,
+      size: 0.9,
+      map: dustTex,
       vertexColors: true,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.75,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });

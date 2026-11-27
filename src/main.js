@@ -1,3 +1,4 @@
+import './style.css';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -23,6 +24,8 @@ const btnStart = document.getElementById('btn-start');
 const btnRestart = document.getElementById('btn-restart');
 const btnMute = document.getElementById('btn-mute');
 const btnPause = document.getElementById('btn-pause');
+const btnGyro = document.getElementById('btn-gyro');
+const btnCalibrate = document.getElementById('btn-calibrate');
 const loadingStatus = document.getElementById('loading-status');
 
 const hudWave = document.getElementById('hud-wave');
@@ -85,8 +88,23 @@ const touchState = {
   joyY: 0,
   fire: false,
   boost: false,
+  accel: false,
   brake: false,
 };
+
+// Gyroscope state (mobile tilt flight control)
+const gyroState = {
+  enabled: isTouchDevice,
+  available: false,
+  calibrated: false,
+  baseBeta: 0,
+  baseGamma: 0,
+  yaw: 0,
+  pitch: 0,
+  rawBeta: 0,
+  rawGamma: 0,
+};
+
 const input = {
   throttle: 0,
   yaw: 0,
@@ -98,17 +116,97 @@ const input = {
   mouseY: 0,
 };
 
-// Setup mobile touch controls (virtual joystick + LÁSER / TURBO / FRENO)
+// Setup mobile touch controls (gyroscope + throttle OR virtual joystick)
 const touchControlsEl = document.getElementById('touch-controls');
 const joyZone = document.getElementById('joystick-zone');
 const joyKnob = document.getElementById('joystick-knob');
+const gyroThrottleZone = document.getElementById('gyro-throttle-zone');
 const btnTouchFire = document.getElementById('touch-fire');
 const btnTouchBoost = document.getElementById('touch-boost');
+const btnTouchAccel = document.getElementById('touch-accel');
 const btnTouchBrake = document.getElementById('touch-brake');
 
-if (isTouchDevice && touchControlsEl) {
-  touchControlsEl.classList.add('active');
+function syncMobileControlMode() {
+  if (!isTouchDevice) {
+    if (btnGyro) btnGyro.style.display = 'none';
+    if (btnCalibrate) btnCalibrate.style.display = 'none';
+    return;
+  }
+  touchControlsEl?.classList.add('active');
+  if (gyroState.enabled) {
+    joyZone?.classList.add('hidden');
+    gyroThrottleZone?.classList.remove('hidden');
+    if (btnGyro) btnGyro.textContent = 'GIRO: ON';
+  } else {
+    joyZone?.classList.remove('hidden');
+    gyroThrottleZone?.classList.add('hidden');
+    if (btnGyro) btnGyro.textContent = 'JOYSTICK';
+  }
 }
+
+function calibrateGyro() {
+  gyroState.baseBeta = gyroState.rawBeta;
+  gyroState.baseGamma = gyroState.rawGamma;
+  gyroState.calibrated = true;
+}
+
+function handleDeviceOrientation(e) {
+  if (e.beta === null || e.gamma === null) return;
+  gyroState.available = true;
+  gyroState.rawBeta = e.beta;
+  gyroState.rawGamma = e.gamma;
+
+  if (!gyroState.calibrated) {
+    calibrateGyro();
+  }
+
+  const isLandscape = window.innerWidth > window.innerHeight;
+  let tiltX = 0;
+  let tiltY = 0;
+
+  if (isLandscape) {
+    // Landscape hold: beta tilts left/right, gamma tilts forward/back
+    const orient = (screen.orientation?.angle ?? window.orientation ?? 90);
+    const sign = orient === 270 || orient === -90 ? -1 : 1;
+    tiltX = ((e.beta - gyroState.baseBeta) / 28) * sign;
+    tiltY = ((e.gamma - gyroState.baseGamma) / 26) * sign;
+  } else {
+    // Portrait hold: gamma tilts left/right, beta tilts up/down
+    tiltX = (e.gamma - gyroState.baseGamma) / 26;
+    tiltY = (e.beta - gyroState.baseBeta) / 26;
+  }
+
+  // Smooth deadzone to avoid jitter
+  const applyDeadzone = (v) => {
+    const clamped = Math.max(-1.2, Math.min(1.2, v));
+    return Math.abs(clamped) < 0.08 ? 0 : (clamped - Math.sign(clamped) * 0.08) / 0.92;
+  };
+
+  gyroState.yaw = -applyDeadzone(tiltX);
+  gyroState.pitch = -applyDeadzone(tiltY);
+}
+
+async function enableGyroSensor() {
+  if (!isTouchDevice) return;
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      const res = await DeviceOrientationEvent.requestPermission();
+      if (res !== 'granted') {
+        gyroState.enabled = false;
+        syncMobileControlMode();
+        return;
+      }
+    }
+    window.removeEventListener('deviceorientation', handleDeviceOrientation);
+    window.addEventListener('deviceorientation', handleDeviceOrientation, true);
+    gyroState.calibrated = false;
+  } catch {
+    gyroState.enabled = false;
+    syncMobileControlMode();
+  }
+}
+
+syncMobileControlMode();
 
 if (joyZone && joyKnob) {
   let activeTouchId = null;
@@ -182,6 +280,7 @@ function bindTouchHold(el, key) {
 
 bindTouchHold(btnTouchFire, 'fire');
 bindTouchHold(btnTouchBoost, 'boost');
+bindTouchHold(btnTouchAccel, 'accel');
 bindTouchHold(btnTouchBrake, 'brake');
 
 window.addEventListener('keydown', (e) => {
@@ -253,8 +352,21 @@ function togglePause() {
   }
 }
 
-function startGame() {
+async function startGame() {
   sound.init();
+  if (isTouchDevice) {
+    await enableGyroSensor();
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+      if (screen.orientation?.lock) {
+        await screen.orientation.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // Ignore if browser restricts fullscreen/orientation lock
+    }
+  }
   env.resetAsteroids();
   ship.reset();
   combat.reset();
@@ -293,6 +405,16 @@ btnStart.addEventListener('click', startGame);
 btnRestart.addEventListener('click', startGame);
 btnMute.addEventListener('click', toggleMute);
 btnPause.addEventListener('click', togglePause);
+btnGyro?.addEventListener('click', () => {
+  gyroState.enabled = !gyroState.enabled;
+  if (gyroState.enabled) calibrateGyro();
+  syncMobileControlMode();
+  showBanner(gyroState.enabled ? 'GIROSCOPIO ACTIVADO' : 'MODO JOYSTICK TÁCTIL');
+});
+btnCalibrate?.addEventListener('click', () => {
+  calibrateGyro();
+  showBanner('GIROSCOPIO CENTRADO');
+});
 
 // Project 3D targets (enemies + beacons) to 2D HUD markers
 const projVec = new THREE.Vector3();
@@ -406,9 +528,17 @@ function readKeyboardInput() {
   const kbYaw = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
   const kbPitch = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0);
 
-  input.throttle = touchState.brake ? -1 : kbThrottle;
-  input.yaw = kbYaw - touchState.joyX * 1.25;
-  input.pitch = kbPitch - touchState.joyY * 1.1;
+  const touchThrottle = (touchState.accel ? 1 : 0) - (touchState.brake ? 1 : 0);
+  input.throttle = touchThrottle !== 0 ? touchThrottle : kbThrottle;
+
+  if (isTouchDevice && gyroState.enabled && gyroState.available) {
+    input.yaw = kbYaw + gyroState.yaw * 1.35;
+    input.pitch = kbPitch + gyroState.pitch * 1.15;
+  } else {
+    input.yaw = kbYaw - touchState.joyX * 1.25;
+    input.pitch = kbPitch - touchState.joyY * 1.1;
+  }
+
   input.roll = (keys.has('KeyQ') ? 1 : 0) - (keys.has('KeyE') ? 1 : 0);
   input.boost = keys.has('ShiftLeft') || keys.has('ShiftRight') || touchState.boost;
 }

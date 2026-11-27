@@ -2,14 +2,13 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#02040a" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" href="./icon-192.png" />
   <title>AEGIS-9 // Sector Nebulosa 3D</title>
-  <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
@@ -41,7 +40,7 @@
       </div>
       <div class="stat-row">
         <span class="label">OBJETIVOS</span>
-        <span id="hud-targets" class="value">0 / 5</span>
+        <span id="hud-targets" class="value">0 / 6</span>
       </div>
       <div class="stat-row">
         <span class="label">PUNTOS</span>
@@ -53,7 +52,7 @@
       </div>
     </div>
 
-    <!-- Panel Superior Derecho: Telemetría y Audio -->
+    <!-- Panel Superior Derecho: Telemetría y Botones -->
     <div class="hud-panel top-right">
       <div class="stat-row">
         <span class="label">VELOCIDAD</span>
@@ -64,15 +63,19 @@
         <span id="hud-fps" class="value">60</span>
       </div>
       <div class="hud-actions">
+        <button id="btn-gyro" class="hud-btn" title="Alternar Giroscopio / Joystick">GIRO: ON</button>
+        <button id="btn-calibrate" class="hud-btn" title="Recalibrar centro del giroscopio">CENTRAR</button>
+      </div>
+      <div class="hud-actions">
         <button id="btn-mute" class="hud-btn" title="Silenciar audio (M)">AUDIO: ON</button>
         <button id="btn-pause" class="hud-btn" title="Pausar (P / Esc)">PAUSA</button>
       </div>
     </div>
 
-    <!-- Aviso central temporal (Oleada / Baliza / Alerta) -->
+    <!-- Aviso central temporal -->
     <div id="banner-msg" class="hidden"></div>
 
-    <!-- Panel Inferior Izquierdo: Escudo, Casco y Turbo -->
+    <!-- Panel Inferior Izquierdo (PC) / Superior-medio compacto (Móvil): Escudo, Casco, Turbo -->
     <div class="hud-panel bottom-left bars-panel">
       <div class="bar-group">
         <div class="bar-header"><span>ESCUDO</span><span id="val-shield">100%</span></div>
@@ -88,27 +91,34 @@
       </div>
     </div>
 
-    <!-- Panel Inferior Derecho: Radar 2D del Sector -->
+    <!-- Radar 2D del Sector -->
     <div class="hud-panel bottom-right radar-panel">
-      <canvas id="radar-canvas" width="144" height="144"></canvas>
+      <canvas id="radar-canvas" width="128" height="128"></canvas>
       <div class="radar-label">RADAR 360°</div>
     </div>
 
     <!-- Controles táctiles para celular / tablet -->
     <div id="touch-controls" class="touch-controls">
-      <div id="joystick-zone" class="joystick-zone">
+      <!-- Izquierda: Velocidad (en modo Giroscopio) o Joystick (en modo Joystick) -->
+      <div id="joystick-zone" class="joystick-zone hidden">
         <div id="joystick-base" class="joystick-base">
           <div id="joystick-knob" class="joystick-knob"></div>
         </div>
       </div>
+
+      <div id="gyro-throttle-zone" class="gyro-throttle-zone">
+        <button id="touch-accel" class="touch-btn accel-btn" type="button">ACELERAR</button>
+        <button id="touch-brake" class="touch-btn brake-btn" type="button">FRENAR</button>
+      </div>
+
+      <!-- Derecha: Turbo y Láser -->
       <div class="touch-actions">
         <button id="touch-boost" class="touch-btn boost-btn" type="button">TURBO</button>
-        <button id="touch-brake" class="touch-btn brake-btn" type="button">FRENO</button>
         <button id="touch-fire" class="touch-btn fire-btn" type="button">LÁSER</button>
       </div>
     </div>
 
-    <!-- Ayuda rápida abajo centro -->
+    <!-- Ayuda rápida PC -->
     <div class="controls-hint">
       <span><b>W/S</b> Velocidad</span>
       <span><b>A/D</b> Girar</span>
@@ -124,12 +134,12 @@
     <div class="overlay-card">
       <div class="kicker">COMBATE Y EXPLORACIÓN LIBRE 360°</div>
       <h1>AEGIS-9</h1>
-      <p class="subtitle">Desplegá en el Sector Nebulosa. Destruí los drones centinela, esquivá el campo de asteroides y recogé balizas de energía para recargar tus escudos.</p>
+      <p class="subtitle">Incliná tu teléfono con el <b>giroscopio</b> para pilotar en 360° y usá los botones táctiles para acelerar, activar turbo y disparar tus cañones láser.</p>
       <div class="controls-grid">
-        <div><b>Joystick / Mouse</b><span>Dirección 360°</span></div>
-        <div><b>LÁSER / Espacio</b><span>Cañones Cuádruples</span></div>
-        <div><b>TURBO / Shift</b><span>Postcombustión</span></div>
-        <div><b>FRENO / W-S</b><span>Control de Velocidad</span></div>
+        <div><b>Giroscopio (Inclinar)</b><span>Vuelo y puntería 360°</span></div>
+        <div><b>Botón LÁSER</b><span>Cañones Cuádruples</span></div>
+        <div><b>Botón TURBO</b><span>Postcombustión</span></div>
+        <div><b>ACELERAR / FRENAR</b><span>Control de Velocidad</span></div>
       </div>
       <button id="btn-start" class="primary-btn">INICIAR DESPLIEGUE</button>
       <div id="loading-status" class="loading-status">Cargando modelos PBR...</div>

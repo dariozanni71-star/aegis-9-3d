@@ -63,11 +63,17 @@ export class PlayerShip {
     const loader = new GLTFLoader();
     const gltf = await loader.loadAsync('./models/nave_optimizada.glb');
     const model = gltf.scene;
+    // Align nose to -Z forward and twin rear exhaust nozzles to +Z
+    model.rotation.y = Math.PI;
 
     model.traverse((child) => {
       if (child.isMesh) {
         const name = child.name || '';
         if (name.includes('Thruster')) {
+          // Place emissive thruster cores inside the real rear exhaust nozzles
+          const isLeft = name.includes('_L');
+          const isCore = name.includes('Core');
+          child.position.set(isLeft ? -0.64 : 0.64, 0.08, isCore ? -1.72 : -1.66);
           this.thrusterMeshes.push(child);
           if (child.material) {
             child.material.emissiveIntensity = 2.6;
@@ -110,11 +116,25 @@ export class PlayerShip {
     geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
+    const glowCanvas = document.createElement('canvas');
+    glowCanvas.width = 64;
+    glowCanvas.height = 64;
+    const gctx = glowCanvas.getContext('2d');
+    const g = gctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.3, 'rgba(90,225,255,0.85)');
+    g.addColorStop(0.7, 'rgba(20,130,255,0.28)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    gctx.fillStyle = g;
+    gctx.fillRect(0, 0, 64, 64);
+    const trailTex = new THREE.CanvasTexture(glowCanvas);
+
     const mat = new THREE.PointsMaterial({
-      size: 0.65,
+      size: 1.05,
+      map: trailTex,
       vertexColors: true,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
