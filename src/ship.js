@@ -42,12 +42,12 @@ export class PlayerShip {
     this.camLookTarget = new THREE.Vector3(0, 0, -20);
     this.shakeIntensity = 0;
 
-    // 4 cannon muzzles matching Aegis-9 Strike Fighter geometry (2 nose + 2 wingtip)
+    // 4 cannon muzzles matching Aegis-9 Strike Fighter geometry (scaled x1.22)
     this.muzzles = [
-      new THREE.Vector3(-0.34, -0.08, -2.02),
-      new THREE.Vector3(0.34, -0.08, -2.02),
-      new THREE.Vector3(-1.72, -0.10, -0.68),
-      new THREE.Vector3(1.72, -0.10, -0.68),
+      new THREE.Vector3(-0.41, -0.10, -2.46),
+      new THREE.Vector3(0.41, -0.10, -2.46),
+      new THREE.Vector3(-2.10, -0.12, -0.83),
+      new THREE.Vector3(2.10, -0.12, -0.83),
     ];
     this.muzzleIndex = 0;
 
@@ -63,8 +63,9 @@ export class PlayerShip {
     const loader = new GLTFLoader();
     const gltf = await loader.loadAsync('./models/nave_optimizada.glb');
     const model = gltf.scene;
-    // Align nose to -Z forward and twin rear exhaust nozzles to +Z
+    // Align nose to -Z forward, twin rear exhaust nozzles to +Z, and scale up for crisp detail visibility
     model.rotation.y = Math.PI;
+    model.scale.setScalar(1.22);
 
     model.traverse((child) => {
       if (child.isMesh) {
@@ -159,7 +160,7 @@ export class PlayerShip {
     this.visualBank = 0;
     this.visualPitch = 0;
     this.shakeIntensity = 0;
-    this.camCurrentPos.set(0, 2.8, 9.2);
+    this.camCurrentPos.set(0, 1.85, 5.8);
   }
 
   addShake(amount) {
@@ -198,11 +199,11 @@ export class PlayerShip {
 
   update(dt, input, isPlaying) {
     if (!isPlaying) {
-      // Cinematic idle orbit on start screen
-      this.root.rotation.y += dt * 0.18;
+      // Cinematic close-up idle orbit on start screen
+      this.root.rotation.y += dt * 0.22;
       this.visual.rotation.z = Math.sin(performance.now() * 0.0012) * 0.09;
       const t = performance.now() * 0.00035;
-      const camPos = new THREE.Vector3(Math.sin(t) * 7.8, 2.4 + Math.sin(t * 1.4) * 0.6, Math.cos(t) * 7.8);
+      const camPos = new THREE.Vector3(Math.sin(t) * 6.0, 1.85 + Math.sin(t * 1.4) * 0.45, Math.cos(t) * 6.0);
       this.camera.position.lerp(camPos, 1 - Math.exp(-3 * dt));
       this.camera.lookAt(this.root.position);
       this._updateThrusters(dt, 0.35, false);
@@ -269,15 +270,18 @@ export class PlayerShip {
     const speedRatio = this.speed / this.maxSpeed;
     this._updateThrusters(dt, speedRatio, this.isBoosting);
 
-    // 4. Third-person cinematic chase camera with inertia, dynamic FOV & shake
-    const targetFov = this.isBoosting ? 77 : 62 + Math.min(8, speedRatio * 6);
+    // 4. Third-person cinematic chase camera (closer so Aegis-9 PBR details pop clearly on mobile)
+    const isPortrait = window.innerHeight > window.innerWidth;
+    const baseFov = isPortrait ? 58 : 54;
+    const targetFov = this.isBoosting ? baseFov + 13 : baseFov + Math.min(6, speedRatio * 5);
     this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-6 * dt));
     this.camera.updateProjectionMatrix();
 
+    const chaseDist = isPortrait ? (this.isBoosting ? 7.2 : 6.4) : (this.isBoosting ? 6.2 : 5.4);
     const localOffset = new THREE.Vector3(
-      -this.yawVel * 0.85,
-      2.35 - this.pitchVel * 0.45,
-      this.isBoosting ? 9.6 : 8.4
+      -this.yawVel * 0.62,
+      1.68 - this.pitchVel * 0.35,
+      chaseDist
     );
     const desiredCamPos = localOffset.applyQuaternion(this.root.quaternion).add(this.root.position);
     this.camCurrentPos.lerp(desiredCamPos, 1 - Math.exp(-9.5 * dt));
@@ -317,11 +321,11 @@ export class PlayerShip {
       this.thrusterLight.color.setHex(isBoosting ? 0x8beeff : 0x38d9ff);
     }
 
-    // Spawn 2 particles per frame from left & right rear nozzles
+    // Spawn 2 particles per frame from left & right rear nozzles (scaled x1.22)
     const fwd = this.getForwardDir();
     const nozzleOffsets = [
-      new THREE.Vector3(-0.64, 0.08, 1.76),
-      new THREE.Vector3(0.64, 0.08, 1.76),
+      new THREE.Vector3(-0.78, 0.10, 2.15),
+      new THREE.Vector3(0.78, 0.10, 2.15),
     ];
 
     for (const off of nozzleOffsets) {
