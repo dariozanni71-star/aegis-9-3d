@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#02040a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <title>AEGIS-9 // Sector Nebulosa 3D</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Capa de marcadores 3D -> 2D (objetivos y balizas) -->
+  <div id="markers-layer"></div>
+
+  <!-- Flash de daño en pantalla -->
+  <div id="damage-flash"></div>
+
+  <!-- HUD en vuelo -->
+  <div id="hud" class="hidden">
+    <!-- Retícula central -->
+    <div id="crosshair">
+      <div class="ch-ring"></div>
+      <div class="ch-dot"></div>
+      <div class="ch-tick top"></div>
+      <div class="ch-tick bottom"></div>
+      <div class="ch-tick left"></div>
+      <div class="ch-tick right"></div>
+    </div>
+
+    <!-- Panel Superior Izquierdo: Estado de Misión -->
+    <div class="hud-panel top-left">
+      <div class="hud-tag">AEGIS-9 // STRIKE FIGHTER</div>
+      <div class="stat-row">
+        <span class="label">SECTOR</span>
+        <span id="hud-wave" class="value accent">01</span>
+      </div>
+      <div class="stat-row">
+        <span class="label">OBJETIVOS</span>
+        <span id="hud-targets" class="value">0 / 5</span>
+      </div>
+      <div class="stat-row">
+        <span class="label">PUNTOS</span>
+        <span id="hud-score" class="value">00000</span>
+      </div>
+      <div class="stat-row muted">
+        <span class="label">RÉCORD</span>
+        <span id="hud-best" class="value">00000</span>
+      </div>
+    </div>
+
+    <!-- Panel Superior Derecho: Telemetría y Audio -->
+    <div class="hud-panel top-right">
+      <div class="stat-row">
+        <span class="label">VELOCIDAD</span>
+        <span id="hud-speed" class="value accent">000 m/s</span>
+      </div>
+      <div class="stat-row">
+        <span class="label">FPS</span>
+        <span id="hud-fps" class="value">60</span>
+      </div>
+      <div class="hud-actions">
+        <button id="btn-mute" class="hud-btn" title="Silenciar audio (M)">AUDIO: ON</button>
+        <button id="btn-pause" class="hud-btn" title="Pausar (P / Esc)">PAUSA</button>
+      </div>
+    </div>
+
+    <!-- Aviso central temporal (Oleada / Baliza / Alerta) -->
+    <div id="banner-msg" class="hidden"></div>
+
+    <!-- Panel Inferior Izquierdo: Escudo, Casco y Turbo -->
+    <div class="hud-panel bottom-left bars-panel">
+      <div class="bar-group">
+        <div class="bar-header"><span>ESCUDO</span><span id="val-shield">100%</span></div>
+        <div class="bar-track"><div id="bar-shield" class="bar-fill shield" style="width:100%"></div></div>
+      </div>
+      <div class="bar-group">
+        <div class="bar-header"><span>CASCO</span><span id="val-hull">100%</span></div>
+        <div class="bar-track"><div id="bar-hull" class="bar-fill hull" style="width:100%"></div></div>
+      </div>
+      <div class="bar-group">
+        <div class="bar-header"><span>TURBO</span><span id="val-boost">100%</span></div>
+        <div class="bar-track"><div id="bar-boost" class="bar-fill boost" style="width:100%"></div></div>
+      </div>
+    </div>
+
+    <!-- Panel Inferior Derecho: Radar 2D del Sector -->
+    <div class="hud-panel bottom-right radar-panel">
+      <canvas id="radar-canvas" width="144" height="144"></canvas>
+      <div class="radar-label">RADAR 360°</div>
+    </div>
+
+    <!-- Controles táctiles para celular / tablet -->
+    <div id="touch-controls" class="touch-controls">
+      <div id="joystick-zone" class="joystick-zone">
+        <div id="joystick-base" class="joystick-base">
+          <div id="joystick-knob" class="joystick-knob"></div>
+        </div>
+      </div>
+      <div class="touch-actions">
+        <button id="touch-boost" class="touch-btn boost-btn" type="button">TURBO</button>
+        <button id="touch-brake" class="touch-btn brake-btn" type="button">FRENO</button>
+        <button id="touch-fire" class="touch-btn fire-btn" type="button">LÁSER</button>
+      </div>
+    </div>
+
+    <!-- Ayuda rápida abajo centro -->
+    <div class="controls-hint">
+      <span><b>W/S</b> Velocidad</span>
+      <span><b>A/D</b> Girar</span>
+      <span><b>Mouse / ↑↓</b> Apuntar</span>
+      <span><b>Q/E</b> Alabeo</span>
+      <span><b>SHIFT</b> Turbo</span>
+      <span><b>ESPACIO / CLIC</b> Láser</span>
+    </div>
+  </div>
+
+  <!-- Pantalla de Inicio / Título -->
+  <div id="overlay-start" class="overlay">
+    <div class="overlay-card">
+      <div class="kicker">COMBATE Y EXPLORACIÓN LIBRE 360°</div>
+      <h1>AEGIS-9</h1>
+      <p class="subtitle">Desplegá en el Sector Nebulosa. Destruí los drones centinela, esquivá el campo de asteroides y recogé balizas de energía para recargar tus escudos.</p>
+      <div class="controls-grid">
+        <div><b>Joystick / Mouse</b><span>Dirección 360°</span></div>
+        <div><b>LÁSER / Espacio</b><span>Cañones Cuádruples</span></div>
+        <div><b>TURBO / Shift</b><span>Postcombustión</span></div>
+        <div><b>FRENO / W-S</b><span>Control de Velocidad</span></div>
+      </div>
+      <button id="btn-start" class="primary-btn">INICIAR DESPLIEGUE</button>
+      <div id="loading-status" class="loading-status">Cargando modelos PBR...</div>
+    </div>
+  </div>
+
+  <!-- Pantalla Game Over -->
+  <div id="overlay-gameover" class="overlay hidden">
+    <div class="overlay-card danger">
+      <div class="kicker">SEÑAL PERDIDA // CASCO DESTRUIDO</div>
+      <h2>NAVE ABATIDA</h2>
+      <div class="summary-stats">
+        <div><span>PUNTUACIÓN</span><b id="final-score">0</b></div>
+        <div><span>SECTOR ALCANZADO</span><b id="final-wave">1</b></div>
+        <div><span>RÉCORD HISTÓRICO</span><b id="final-best">0</b></div>
+      </div>
+      <button id="btn-restart" class="primary-btn">REINTENTAR MISIÓN</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

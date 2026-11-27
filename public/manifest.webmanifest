@@ -1,0 +1,24 @@
+{
+  "name": "AEGIS-9 // Sector Nebulosa 3D",
+  "short_name": "AEGIS-9",
+  "description": "Combate y exploración espacial 3D en 360° con nave PBR y post-procesado Bloom.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#02040a",
+  "theme_color": "#02040a",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
