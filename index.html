@@ -21,10 +21,10 @@
 
   <!-- HUD en vuelo -->
   <div id="hud" class="hidden">
-    <!-- Retícula central -->
+    <!-- Retícula central con indicador vivo de inclinación del giroscopio -->
     <div id="crosshair">
       <div class="ch-ring"></div>
-      <div class="ch-dot"></div>
+      <div id="ch-tilt-dot" class="ch-dot"></div>
       <div class="ch-tick top"></div>
       <div class="ch-tick bottom"></div>
       <div class="ch-tick left"></div>
@@ -33,7 +33,7 @@
 
     <!-- Panel Superior Izquierdo: Estado de Misión -->
     <div class="hud-panel top-left">
-      <div class="hud-tag">AEGIS-9 // STRIKE FIGHTER</div>
+      <div class="hud-tag">AEGIS-9 v6 // STRIKE FIGHTER</div>
       <div class="stat-row">
         <span class="label">SECTOR</span>
         <span id="hud-wave" class="value accent">01</span>
@@ -132,7 +132,7 @@
   <!-- Pantalla de Inicio / Título -->
   <div id="overlay-start" class="overlay">
     <div class="overlay-card">
-      <div class="kicker">COMBATE Y EXPLORACIÓN LIBRE 360°</div>
+      <div class="kicker">COMBATE Y EXPLORACIÓN LIBRE 360° // v6</div>
       <h1>AEGIS-9</h1>
       <p class="subtitle">Incliná tu teléfono con el <b>giroscopio</b> para pilotar en 360° y usá los botones táctiles para acelerar, activar turbo y disparar tus cañones láser.</p>
       <div class="controls-grid">

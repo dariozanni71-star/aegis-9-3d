@@ -15,12 +15,12 @@ export class PlayerShip {
     this.thrusterMeshes = [];
     this.thrusterLight = null;
 
-    // Flight state (tactical, readable & enjoyable speed curve)
-    this.speed = 11;
-    this.minSpeed = 3;
-    this.cruiseSpeed = 11;
-    this.maxSpeed = 24;
-    this.boostSpeed = 44;
+    // Flight state (comfortable, tactical & enjoyable speed curve for mobile & desktop)
+    this.speed = 8.5;
+    this.minSpeed = 2.0;
+    this.cruiseSpeed = 8.5;
+    this.maxSpeed = 18.0;
+    this.boostSpeed = 32.0;
 
     this.shield = 100;
     this.maxShield = 100;
@@ -30,7 +30,9 @@ export class PlayerShip {
     this.isBoosting = false;
     this.shieldRegenDelay = 0;
 
-    // Smooth angular rates
+    // Horizon-stabilized 360° flight angles (YXZ Euler -> never flips upside down or loses orientation!)
+    this.heading = 0;    // Yaw (unlimited 360°)
+    this.elevation = 0;  // Pitch (clamped to +/- 65 deg so up/down always stays intuitive)
     this.yawVel = 0;
     this.pitchVel = 0;
     this.rollVel = 0;
@@ -234,6 +236,8 @@ export class PlayerShip {
     this.hull = this.maxHull;
     this.boostEnergy = 100;
     this.isBoosting = false;
+    this.heading = 0;
+    this.elevation = 0;
     this.yawVel = 0;
     this.pitchVel = 0;
     this.rollVel = 0;
@@ -241,6 +245,8 @@ export class PlayerShip {
     this.visualPitch = 0;
     this.shakeIntensity = 0;
     this.camCurrentPos.set(0, 1.85, 5.8);
+    this.camLookTarget.set(0, 0.35, -32);
+    this.camera.up.set(0, 1, 0);
   }
 
   addShake(amount) {
@@ -285,6 +291,7 @@ export class PlayerShip {
       const t = performance.now() * 0.00035;
       const camPos = new THREE.Vector3(Math.sin(t) * 6.0, 1.85 + Math.sin(t * 1.4) * 0.45, Math.cos(t) * 6.0);
       this.camera.position.lerp(camPos, 1 - Math.exp(-3 * dt));
+      this.camera.up.set(0, 1, 0);
       this.camera.lookAt(this.root.position);
       this._updateThrusters(dt, 0.35, false);
       return;
@@ -298,29 +305,31 @@ export class PlayerShip {
       this.speed = THREE.MathUtils.lerp(this.speed, this.boostSpeed, 1 - Math.exp(-5.5 * dt));
       this.addShake(0.03);
     } else {
-      this.boostEnergy = Math.min(100, this.boostEnergy + 18 * dt);
+      this.boostEnergy = Math.min(100, this.boostEnergy + 20 * dt);
       let targetSpeed = this.speed;
-      if (input.throttle > 0) targetSpeed = Math.min(this.maxSpeed, this.speed + 18 * dt);
-      else if (input.throttle < 0) targetSpeed = Math.max(this.minSpeed, this.speed - 22 * dt);
-      else targetSpeed = THREE.MathUtils.lerp(this.speed, this.cruiseSpeed, 1 - Math.exp(-1.1 * dt));
+      if (input.throttle > 0) targetSpeed = Math.min(this.maxSpeed, this.speed + 12 * dt);
+      else if (input.throttle < 0) targetSpeed = Math.max(this.minSpeed, this.speed - 16 * dt);
+      else targetSpeed = THREE.MathUtils.lerp(this.speed, this.cruiseSpeed, 1 - Math.exp(-1.2 * dt));
       this.speed = targetSpeed;
     }
 
-    // 2. Smooth 360° Steering (Gyroscope / Keyboard / Mouse)
-    const yawInput = input.yaw + input.mouseX * -1.0;
-    const pitchInput = input.pitch + input.mouseY * -0.85;
-    const rollInput = input.roll;
+    // 2. Horizon-Stabilized 360° Steering (left/right/up/down NEVER invert or flip upside down)
+    const yawInput = input.yaw + input.mouseX * -0.95;
+    const pitchInput = input.pitch + input.mouseY * -0.8;
 
     const damp = 1 - Math.exp(-7.5 * dt);
-    this.yawVel = THREE.MathUtils.lerp(this.yawVel, yawInput * 1.25, damp);
-    this.pitchVel = THREE.MathUtils.lerp(this.pitchVel, pitchInput * 1.05, damp);
-    this.rollVel = THREE.MathUtils.lerp(this.rollVel, rollInput * 2.0, damp);
+    this.yawVel = THREE.MathUtils.lerp(this.yawVel, yawInput * 1.15, damp);
+    this.pitchVel = THREE.MathUtils.lerp(this.pitchVel, pitchInput * 0.95, damp);
 
-    const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.yawVel * dt);
-    const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), this.pitchVel * dt);
-    const qRoll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), this.rollVel * dt);
+    this.heading += this.yawVel * dt;
+    this.elevation = THREE.MathUtils.clamp(
+      this.elevation + this.pitchVel * dt,
+      -Math.PI * 0.36, // -65 deg max dive
+      Math.PI * 0.36   // +65 deg max climb
+    );
 
-    this.root.quaternion.multiply(qYaw).multiply(qPitch).multiply(qRoll).normalize();
+    const euler = new THREE.Euler(this.elevation, this.heading, 0, 'YXZ');
+    this.root.quaternion.setFromEuler(euler);
 
     // Forward movement
     const fwd = this.getForwardDir();
@@ -333,17 +342,17 @@ export class PlayerShip {
       this.root.position.addScaledVector(pullDir, (distFromOrigin - SECTOR_RADIUS * 1.08) * 0.5);
     }
 
-    // Visual banking & pitch tilt (cinematic Star Wars feel)
-    this.visualBank = THREE.MathUtils.lerp(this.visualBank, this.yawVel * 0.42, 1 - Math.exp(-7 * dt));
+    // Visual banking & pitch tilt (cinematic Star Wars feel while keeping horizon stable)
+    this.visualBank = THREE.MathUtils.lerp(this.visualBank, this.yawVel * 0.45 + input.roll * 0.55, 1 - Math.exp(-7 * dt));
     this.visualPitch = THREE.MathUtils.lerp(this.visualPitch, this.pitchVel * 0.14, 1 - Math.exp(-7 * dt));
     this.visual.rotation.z = this.visualBank;
     this.visual.rotation.x = this.visualPitch;
 
-    // Shield passive recharge
+    // Shield passive recharge (generous so mobile combat feels fair)
     if (this.shieldRegenDelay > 0) {
       this.shieldRegenDelay -= dt;
     } else if (this.shield < this.maxShield) {
-      this.shield = Math.min(this.maxShield, this.shield + 7.5 * dt);
+      this.shield = Math.min(this.maxShield, this.shield + 12.0 * dt);
     }
 
     // 3. Thruster bloom & continuous volumetric plasma plumes

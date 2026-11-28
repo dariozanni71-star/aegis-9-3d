@@ -27,6 +27,22 @@ export class CombatSystem {
     this.expGeom = new THREE.IcosahedronGeometry(0.42, 0);
     this.expMatHot = new THREE.MeshBasicMaterial({ color: 0xffb347, toneMapped: false });
     this.expMatCyan = new THREE.MeshBasicMaterial({ color: 0x4de8ff, toneMapped: false });
+
+    // Shared enemy & beacon geometries/materials (prevents GPU memory leaks across waves)
+    this.enemyBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x353c48,
+      metalness: 0.82,
+      roughness: 0.32,
+    });
+    this.enemyCoreMat = new THREE.MeshBasicMaterial({ color: 0xff3b4e, toneMapped: false });
+    this.enemyCoreGeom = new THREE.OctahedronGeometry(1.15, 1);
+    this.enemyRingGeom = new THREE.TorusGeometry(1.75, 0.2, 8, 20);
+    this.enemyEyeGeom = new THREE.SphereGeometry(0.62, 12, 12);
+
+    this.beaconCrystalMat = new THREE.MeshBasicMaterial({ color: 0x42f59b, toneMapped: false });
+    this.beaconRingMat = new THREE.MeshStandardMaterial({ color: 0x2a6650, metalness: 0.7, roughness: 0.25 });
+    this.beaconCrystalGeom = new THREE.OctahedronGeometry(1.2, 0);
+    this.beaconRingGeom = new THREE.TorusGeometry(2.2, 0.14, 8, 24);
   }
 
   reset() {
@@ -59,7 +75,7 @@ export class CombatSystem {
   spawnWave(waveNum) {
     this.wave = waveNum;
     this.targetsCleared = 0;
-    this.waveTargetCount = 4 + waveNum * 2;
+    this.waveTargetCount = 3 + waveNum;
 
     // Spawn tactical sentinel drones across the 3D sector
     for (let i = 0; i < this.waveTargetCount; i++) {
@@ -76,48 +92,35 @@ export class CombatSystem {
   _spawnEnemy(waveNum) {
     const group = new THREE.Group();
 
-    // Metallic armored hull + glowing crimson core + twin tactical fins
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x353c48,
-      metalness: 0.82,
-      roughness: 0.32,
-    });
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0xff3b4e, toneMapped: false });
-
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(1.15, 1), bodyMat);
-    group.add(core);
-
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.2, 8, 20), bodyMat);
-    group.add(ring);
-
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 12), coreMat);
-    group.add(eye);
+    const core = new THREE.Mesh(this.enemyCoreGeom, this.enemyBodyMat);
+    const ring = new THREE.Mesh(this.enemyRingGeom, this.enemyBodyMat);
+    const eye = new THREE.Mesh(this.enemyEyeGeom, this.enemyCoreMat);
+    group.add(core, ring, eye);
 
     // Random position in sector (between 75 and 240 units away)
     const dir = new THREE.Vector3(Math.random() * 2 - 1, (Math.random() - 0.5) * 1.1, Math.random() * 2 - 1).normalize();
     const dist = 80 + Math.random() * (SECTOR_RADIUS * 0.65);
     group.position.copy(dir.multiplyScalar(dist));
 
+    group.scale.setScalar(1.35);
     this.scene.add(group);
     this.enemies.push({
       mesh: group,
       ring,
-      hp: 2 + Math.floor(waveNum * 0.6),
-      maxHp: 2 + Math.floor(waveNum * 0.6),
-      speed: 6 + waveNum * 1.2,
-      fireTimer: 2.2 + Math.random() * 2.2,
+      hp: 2 + Math.floor((waveNum - 1) * 0.5),
+      maxHp: 2 + Math.floor((waveNum - 1) * 0.5),
+      speed: 4.2 + waveNum * 0.9,
+      fireTimer: 3.0 + Math.random() * 2.4,
+      collisionCooldown: 0,
       orbitAngle: Math.random() * Math.PI * 2,
-      radius: 2.3,
+      radius: 3.1,
     });
   }
 
   _spawnBeacon() {
     const group = new THREE.Group();
-    const crystalMat = new THREE.MeshBasicMaterial({ color: 0x42f59b, toneMapped: false });
-    const ringMat = new THREE.MeshStandardMaterial({ color: 0x2a6650, metalness: 0.7, roughness: 0.25 });
-
-    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(1.2, 0), crystalMat);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.14, 8, 24), ringMat);
+    const crystal = new THREE.Mesh(this.beaconCrystalGeom, this.beaconCrystalMat);
+    const ring = new THREE.Mesh(this.beaconRingGeom, this.beaconRingMat);
     group.add(crystal, ring);
 
     const dir = new THREE.Vector3(Math.random() * 2 - 1, (Math.random() - 0.5) * 0.9, Math.random() * 2 - 1).normalize();
@@ -183,10 +186,10 @@ export class CombatSystem {
 
       let hit = false;
 
-      // Hit enemies
+      // Hit enemies (generous mobile-friendly hit radius)
       for (let j = this.enemies.length - 1; j >= 0; j--) {
         const e = this.enemies[j];
-        if (b.mesh.position.distanceTo(e.mesh.position) < e.radius + 1.1) {
+        if (b.mesh.position.distanceTo(e.mesh.position) < e.radius + 2.4) {
           hit = true;
           e.hp -= 1;
           if (e.hp <= 0) {
@@ -236,21 +239,21 @@ export class CombatSystem {
       const toShip = shipPos.clone().sub(e.mesh.position);
       const dist = toShip.length();
 
-      if (dist > 28) {
+      if (dist > 42) {
         toShip.normalize();
         e.mesh.position.addScaledVector(toShip, e.speed * dt);
       } else {
-        // Strafe orbit around player at close range
-        e.orbitAngle += dt * 1.4;
-        const tangent = new THREE.Vector3(Math.cos(e.orbitAngle), 0.25, Math.sin(e.orbitAngle));
-        e.mesh.position.addScaledVector(tangent, e.speed * 0.85 * dt);
+        // Strafe orbit around player at comfortable tactical distance
+        e.orbitAngle += dt * 0.9;
+        const tangent = new THREE.Vector3(Math.cos(e.orbitAngle), 0.2, Math.sin(e.orbitAngle));
+        e.mesh.position.addScaledVector(tangent, e.speed * 0.8 * dt);
       }
       e.mesh.lookAt(shipPos);
 
-      // Fire plasma bolt when within 135m
+      // Fire plasma bolt when within 120m
       e.fireTimer -= dt;
-      if (e.fireTimer <= 0 && dist < 135) {
-        e.fireTimer = Math.max(1.1, 2.8 - this.wave * 0.22) + Math.random() * 0.8;
+      if (e.fireTimer <= 0 && dist < 120) {
+        e.fireTimer = Math.max(2.0, 3.8 - this.wave * 0.2) + Math.random() * 1.2;
         const boltMesh = new THREE.Mesh(this.laserGeom, this.enemyLaserMat);
         boltMesh.position.copy(e.mesh.position);
         boltMesh.lookAt(shipPos);
@@ -258,15 +261,21 @@ export class CombatSystem {
         const dir = shipPos.clone().sub(e.mesh.position).normalize();
         this.enemyBolts.push({
           mesh: boltMesh,
-          vel: dir.multiplyScalar(48 + this.wave * 4),
-          life: 3.4,
+          vel: dir.multiplyScalar(32 + this.wave * 3),
+          life: 4.0,
         });
       }
 
-      // Collision enemy <-> player
-      if (dist < e.radius + 2.0) {
-        this.spawnExplosion(e.mesh.position, 1.1, false);
-        const dead = ship.takeDamage(28);
+      // Collision enemy <-> player (with separation impulse + cooldown to prevent 60fps insta-kill)
+      if (e.collisionCooldown > 0) e.collisionCooldown -= dt;
+      if (dist < e.radius + 2.0 && e.collisionCooldown <= 0) {
+        e.collisionCooldown = 0.85;
+        const push = e.mesh.position.clone().sub(shipPos);
+        if (push.lengthSq() < 0.001) push.set(0, 0, -1);
+        push.normalize();
+        e.mesh.position.copy(shipPos).addScaledVector(push, e.radius + 4.0);
+        this.spawnExplosion(e.mesh.position, 0.9, false);
+        const dead = ship.takeDamage(14);
         this.sound.playHit();
         onPlayerHit?.();
         if (dead) onGameOver?.();
@@ -282,7 +291,7 @@ export class CombatSystem {
       if (b.mesh.position.distanceTo(shipPos) < 2.2) {
         this.scene.remove(b.mesh);
         this.enemyBolts.splice(i, 1);
-        const dead = ship.takeDamage(14 + this.wave * 2);
+        const dead = ship.takeDamage(8 + this.wave);
         this.sound.playHit();
         onPlayerHit?.();
         if (dead) onGameOver?.();
@@ -305,7 +314,7 @@ export class CombatSystem {
         const push = shipPos.clone().sub(a.pos).normalize();
         ship.root.position.copy(a.pos).addScaledVector(push, minDist + 1.2);
         this.spawnExplosion(shipPos, 0.8, true);
-        const dead = ship.takeDamage(22);
+        const dead = ship.takeDamage(12);
         this.sound.playHit();
         onPlayerHit?.();
         if (dead) onGameOver?.();

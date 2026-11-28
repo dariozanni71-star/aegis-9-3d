@@ -55,7 +55,7 @@ export class SpaceEnvironment {
     ];
     const loaded = await Promise.all(paths.map((p) => gltfLoader.loadAsync(p)));
 
-    const totalAsteroids = 240;
+    const totalAsteroids = 165;
     const perType = Math.floor(totalAsteroids / paths.length);
 
     loaded.forEach((gltf, typeIdx) => {
@@ -76,8 +76,8 @@ export class SpaceEnvironment {
       inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
       for (let i = 0; i < perType; i++) {
-        // Random spherical distribution, keeping a safe spawn clearing around origin (r > 36)
-        const pos = this._randomSectorPos(38, SECTOR_RADIUS);
+        // Random spherical distribution, keeping a wide safe spawn clearing around origin (r > 56)
+        const pos = this._randomSectorPos(56, SECTOR_RADIUS);
         const scale = 2.2 + Math.pow(Math.random(), 2.2) * 11.5;
         const rot = new THREE.Euler(
           Math.random() * Math.PI * 2,

@@ -8,6 +8,7 @@ import { SoundEngine } from './audio.js';
 import { SpaceEnvironment } from './environment.js';
 import { PlayerShip } from './ship.js';
 import { CombatSystem } from './combat.js';
+import { TiltController } from './gyro.js';
 
 const BEST_SCORE_KEY = 'aegis9_best_score_v1';
 
@@ -26,6 +27,7 @@ const btnMute = document.getElementById('btn-mute');
 const btnPause = document.getElementById('btn-pause');
 const btnGyro = document.getElementById('btn-gyro');
 const btnCalibrate = document.getElementById('btn-calibrate');
+const chTiltDot = document.getElementById('ch-tilt-dot');
 const loadingStatus = document.getElementById('loading-status');
 
 const hudWave = document.getElementById('hud-wave');
@@ -92,28 +94,25 @@ const touchState = {
   brake: false,
 };
 
-// Gyroscope / Accelerometer gravity-vector flight control (works on 100% of Android/iOS, zero gimbal lock)
+// Gyroscope / Accelerometer gravity-vector flight control (atan2, zero gimbal lock, 4 orientations)
+const tiltCtrl = new TiltController();
 const gyroState = {
   enabled: isTouchDevice,
-  available: false,
-  source: 'none', // 'motion' | 'orientation'
-  calibrated: false,
-  // Smoothed gravity vector (devicemotion)
-  gx: 0,
-  gy: 0,
-  gz: 0,
-  baseGx: 0,
-  baseGy: 0,
-  baseGz: 0,
-  // Fallback orientation angles
-  rawBeta: 0,
-  rawGamma: 0,
-  baseBeta: 0,
-  baseGamma: 0,
-  // Final steering output (-1..1)
-  yaw: 0,
-  pitch: 0,
+  hasDeviceMotion: false,
 };
+let calibrateTimer = null;
+let sensorWatchdog = null;
+let isStarting = false;
+
+function getScreenAngle() {
+  if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number') {
+    return screen.orientation.angle;
+  }
+  if (typeof window.orientation === 'number') {
+    return window.orientation;
+  }
+  return window.innerWidth > window.innerHeight ? 90 : 0;
+}
 
 const input = {
   throttle: 0,
@@ -146,7 +145,7 @@ function syncMobileControlMode() {
   if (gyroState.enabled) {
     joyZone?.classList.add('hidden');
     gyroThrottleZone?.classList.remove('hidden');
-    if (btnGyro) btnGyro.textContent = gyroState.available ? 'GIRO: OK' : 'GIRO: ON';
+    if (btnGyro) btnGyro.textContent = tiltCtrl.available ? 'GIRO: OK' : 'GIRO: ON';
   } else {
     joyZone?.classList.remove('hidden');
     gyroThrottleZone?.classList.add('hidden');
@@ -155,99 +154,46 @@ function syncMobileControlMode() {
 }
 
 function calibrateGyro() {
-  gyroState.baseGx = gyroState.gx;
-  gyroState.baseGy = gyroState.gy;
-  gyroState.baseGz = gyroState.gz;
-  gyroState.baseBeta = gyroState.rawBeta;
-  gyroState.baseGamma = gyroState.rawGamma;
-  gyroState.calibrated = true;
+  tiltCtrl.calibrate();
 }
 
-function applyDeadzone(v, dz = 0.07) {
-  const clamped = Math.max(-1.15, Math.min(1.15, v));
-  return Math.abs(clamped) < dz ? 0 : (clamped - Math.sign(clamped) * dz) / (1 - dz);
+function scheduleCalibrate(delayMs = 550) {
+  if (calibrateTimer) clearTimeout(calibrateTimer);
+  calibrateTimer = setTimeout(() => {
+    calibrateTimer = null;
+    if (tiltCtrl.available) calibrateGyro();
+  }, delayMs);
 }
 
-// Primary sensor: devicemotion (accelerationIncludingGravity -> zero gimbal lock, universal on Android)
 function handleDeviceMotion(e) {
   const acc = e.accelerationIncludingGravity;
   if (!acc || (acc.x === null && acc.y === null && acc.z === null)) return;
+  const ax = acc.x || 0;
+  const ay = acc.y || 0;
+  const az = acc.z || 0;
+  if (Math.hypot(ax, ay, az) < 0.5) return;
 
-  const nx = (acc.x || 0) / 9.81;
-  const ny = (acc.y || 0) / 9.81;
-  const nz = (acc.z || 0) / 9.81;
-
-  if (!gyroState.available || gyroState.source !== 'motion') {
-    gyroState.gx = nx;
-    gyroState.gy = ny;
-    gyroState.gz = nz;
-    gyroState.available = true;
-    gyroState.source = 'motion';
-    gyroState.calibrated = false;
-    syncMobileControlMode();
-  } else {
-    // Low-pass filter for buttery smooth steering
-    const a = 0.22;
-    gyroState.gx += (nx - gyroState.gx) * a;
-    gyroState.gy += (ny - gyroState.gy) * a;
-    gyroState.gz += (nz - gyroState.gz) * a;
+  const wasAvailable = tiltCtrl.available;
+  const ok = tiltCtrl.updateFromGravity(ax, ay, az, getScreenAngle(), 28);
+  if (ok) {
+    gyroState.hasDeviceMotion = true;
+    if (!wasAvailable) syncMobileControlMode();
   }
-
-  if (!gyroState.calibrated) {
-    calibrateGyro();
-  }
-
-  const isLandscape = window.innerWidth > window.innerHeight;
-  let steerX = 0;
-  let steerY = 0;
-
-  if (isLandscape) {
-    const orient = screen.orientation?.angle ?? window.orientation ?? 90;
-    const flip = orient === 270 || orient === -90 ? -1 : 1;
-    // Tilting phone like a steering wheel in landscape shifts Y gravity; tilting forward/back shifts Z
-    steerX = ((gyroState.gy - gyroState.baseGy) / 0.38) * flip;
-    steerY = (gyroState.gz - gyroState.baseGz) / 0.36;
-  } else {
-    // Portrait: tilting left/right shifts X gravity; tilting forward/back shifts Z
-    steerX = -(gyroState.gx - gyroState.baseGx) / 0.38;
-    steerY = (gyroState.gz - gyroState.baseGz) / 0.36;
-  }
-
-  gyroState.yaw = -applyDeadzone(steerX);
-  gyroState.pitch = applyDeadzone(steerY);
 }
 
-// Secondary fallback sensor: deviceorientation
+// Fallback for devices that only fire deviceorientation (synthesize unit gravity vector from beta/gamma)
 function handleDeviceOrientation(e) {
-  if (gyroState.source === 'motion') return;
+  if (gyroState.hasDeviceMotion) return;
   if (e.beta === null || e.gamma === null) return;
+  const b = (e.beta * Math.PI) / 180;
+  const g = (e.gamma * Math.PI) / 180;
+  const gx = -Math.sin(g) * Math.cos(b) * 9.81;
+  const gy = Math.sin(b) * 9.81;
+  const gz = Math.cos(g) * Math.cos(b) * 9.81;
 
-  gyroState.rawBeta = e.beta;
-  gyroState.rawGamma = e.gamma;
-  if (!gyroState.available) {
-    gyroState.available = true;
-    gyroState.source = 'orientation';
-    gyroState.calibrated = false;
-    syncMobileControlMode();
-  }
-  if (!gyroState.calibrated) calibrateGyro();
-
-  const isLandscape = window.innerWidth > window.innerHeight;
-  let tiltX = 0;
-  let tiltY = 0;
-
-  if (isLandscape) {
-    const orient = screen.orientation?.angle ?? window.orientation ?? 90;
-    const sign = orient === 270 || orient === -90 ? -1 : 1;
-    tiltX = ((e.beta - gyroState.baseBeta) / 26) * sign;
-    tiltY = ((e.gamma - gyroState.baseGamma) / 24) * sign;
-  } else {
-    tiltX = (e.gamma - gyroState.baseGamma) / 24;
-    tiltY = (e.beta - gyroState.baseBeta) / 24;
-  }
-
-  gyroState.yaw = -applyDeadzone(tiltX);
-  gyroState.pitch = -applyDeadzone(tiltY);
+  const wasAvailable = tiltCtrl.available;
+  const ok = tiltCtrl.updateFromGravity(gx, gy, gz, getScreenAngle(), 28);
+  if (ok && !wasAvailable) syncMobileControlMode();
 }
 
 async function enableGyroSensor() {
@@ -263,23 +209,31 @@ async function enableGyroSensor() {
     window.removeEventListener('deviceorientation', handleDeviceOrientation);
     window.addEventListener('devicemotion', handleDeviceMotion);
     window.addEventListener('deviceorientation', handleDeviceOrientation);
-    gyroState.calibrated = false;
-    // Re-calibrate once orientation finishes settling (e.g. after fullscreen/landscape lock)
-    setTimeout(() => {
-      if (gyroState.available) calibrateGyro();
-    }, 650);
+    scheduleCalibrate(550);
+
+    // Watchdog: if no valid sensor fires within 1.8s, automatically switch to Joystick so player is never stuck
+    if (sensorWatchdog) clearTimeout(sensorWatchdog);
+    sensorWatchdog = setTimeout(() => {
+      sensorWatchdog = null;
+      if (!tiltCtrl.available && gyroState.enabled && gameState === 'playing') {
+        gyroState.enabled = false;
+        syncMobileControlMode();
+        showBanner('SENSOR NO DETECTADO — MODO JOYSTICK');
+      }
+    }, 1800);
   } catch {
     gyroState.enabled = false;
     syncMobileControlMode();
   }
 }
 
-window.addEventListener('orientationchange', () => {
-  gyroState.calibrated = false;
-  setTimeout(() => {
-    if (gyroState.available) calibrateGyro();
-  }, 450);
-});
+function onScreenOrientationChange() {
+  // Do NOT clear tiltCtrl.calibrated mid-rotation; wait until rotation settles then recalibrate cleanly
+  scheduleCalibrate(500);
+}
+
+window.addEventListener('orientationchange', onScreenOrientationChange);
+screen.orientation?.addEventListener?.('change', onScreenOrientationChange);
 
 syncMobileControlMode();
 
@@ -370,22 +324,25 @@ window.addEventListener('keyup', (e) => {
   keys.delete(e.code);
 });
 
-window.addEventListener('mousemove', (e) => {
-  if (gameState !== 'playing') return;
-  const nx = (e.clientX / window.innerWidth) * 2 - 1;
-  const ny = (e.clientY / window.innerHeight) * 2 - 1;
-  // Deadzone in center so ship flies straight cleanly
-  input.mouseX = Math.abs(nx) < 0.08 ? 0 : (nx - Math.sign(nx) * 0.08) / 0.92;
-  input.mouseY = Math.abs(ny) < 0.08 ? 0 : (ny - Math.sign(ny) * 0.08) / 0.92;
-});
+// Only attach mouse steering/firing on non-touch devices (prevents Android synthetic mouse events from locking steering!)
+if (!isTouchDevice) {
+  window.addEventListener('mousemove', (e) => {
+    if (gameState !== 'playing') return;
+    const nx = (e.clientX / window.innerWidth) * 2 - 1;
+    const ny = (e.clientY / window.innerHeight) * 2 - 1;
+    // Deadzone in center so ship flies straight cleanly
+    input.mouseX = Math.abs(nx) < 0.08 ? 0 : (nx - Math.sign(nx) * 0.08) / 0.92;
+    input.mouseY = Math.abs(ny) < 0.08 ? 0 : (ny - Math.sign(ny) * 0.08) / 0.92;
+  });
 
-window.addEventListener('mousedown', (e) => {
-  if (e.button === 0 && gameState === 'playing') input.fire = true;
-});
+  window.addEventListener('mousedown', (e) => {
+    if (e.button === 0 && gameState === 'playing') input.fire = true;
+  });
 
-window.addEventListener('mouseup', (e) => {
-  if (e.button === 0) input.fire = false;
-});
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) input.fire = false;
+  });
+}
 
 window.addEventListener('resize', () => {
   const w = window.innerWidth;
@@ -428,33 +385,40 @@ function togglePause() {
 }
 
 async function startGame() {
-  sound.init();
-  if (isTouchDevice) {
-    await enableGyroSensor();
-    try {
-      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen();
+  if (isStarting) return;
+  isStarting = true;
+  try {
+    sound.init();
+    if (isTouchDevice) {
+      // Request fullscreen & landscape FIRST so orientation settles before calibrating gyroscope
+      try {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+        if (screen.orientation?.lock) {
+          await screen.orientation.lock('landscape').catch(() => {});
+        }
+      } catch {
+        // Ignore if browser restricts fullscreen/orientation lock
       }
-      if (screen.orientation?.lock) {
-        await screen.orientation.lock('landscape').catch(() => {});
-      }
-    } catch {
-      // Ignore if browser restricts fullscreen/orientation lock
+      await enableGyroSensor();
     }
-  }
-  env.resetAsteroids();
-  ship.reset();
-  combat.reset();
-  input.mouseX = 0;
-  input.mouseY = 0;
-  input.fire = false;
+    env.resetAsteroids();
+    ship.reset();
+    combat.reset();
+    input.mouseX = 0;
+    input.mouseY = 0;
+    input.fire = false;
 
-  overlayStart.classList.add('hidden');
-  overlayGameOver.classList.add('hidden');
-  hud.classList.remove('hidden');
-  btnPause.textContent = 'PAUSA';
-  gameState = 'playing';
-  showBanner('SECTOR 01 // ELIMINÁ LOS DRONES CENTINELA');
+    overlayStart.classList.add('hidden');
+    overlayGameOver.classList.add('hidden');
+    hud.classList.remove('hidden');
+    btnPause.textContent = 'PAUSA';
+    gameState = 'playing';
+    showBanner('SECTOR 01 // ELIMINÁ LOS DRONES CENTINELA');
+  } finally {
+    isStarting = false;
+  }
 }
 
 function triggerGameOver() {
@@ -482,7 +446,10 @@ btnMute.addEventListener('click', toggleMute);
 btnPause.addEventListener('click', togglePause);
 btnGyro?.addEventListener('click', () => {
   gyroState.enabled = !gyroState.enabled;
-  if (gyroState.enabled) calibrateGyro();
+  if (gyroState.enabled) {
+    if (!tiltCtrl.available) enableGyroSensor();
+    else calibrateGyro();
+  }
   syncMobileControlMode();
   showBanner(gyroState.enabled ? 'GIROSCOPIO ACTIVADO' : 'MODO JOYSTICK TÁCTIL');
 });
@@ -606,12 +573,19 @@ function readKeyboardInput() {
   const touchThrottle = (touchState.accel ? 1 : 0) - (touchState.brake ? 1 : 0);
   input.throttle = touchThrottle !== 0 ? touchThrottle : kbThrottle;
 
-  if (isTouchDevice && gyroState.enabled && gyroState.available) {
-    input.yaw = kbYaw + gyroState.yaw * 1.35;
-    input.pitch = kbPitch + gyroState.pitch * 1.15;
+  if (isTouchDevice && gyroState.enabled && tiltCtrl.available) {
+    input.yaw = kbYaw + tiltCtrl.yaw * 1.15;
+    input.pitch = kbPitch + tiltCtrl.pitch * 1.1;
   } else {
-    input.yaw = kbYaw - touchState.joyX * 1.25;
-    input.pitch = kbPitch - touchState.joyY * 1.1;
+    input.yaw = kbYaw - touchState.joyX * 1.15;
+    input.pitch = kbPitch - touchState.joyY * 1.05;
+  }
+
+  // Visual live feedback dot inside crosshair so player immediately sees both tilt axes
+  if (chTiltDot) {
+    const dx = Math.max(-16, Math.min(16, -input.yaw * 14));
+    const dy = Math.max(-16, Math.min(16, -input.pitch * 14));
+    chTiltDot.style.transform = `translate(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${dy.toFixed(1)}px))`;
   }
 
   input.roll = (keys.has('KeyQ') ? 1 : 0) - (keys.has('KeyE') ? 1 : 0);
@@ -624,7 +598,7 @@ function updateHUD(fps) {
   hudScore.textContent = String(combat.score).padStart(5, '0');
   if (combat.score > bestScore) bestScore = combat.score;
   hudBest.textContent = String(bestScore).padStart(5, '0');
-  hudSpeed.textContent = `${Math.round(ship.speed * 4.2)} m/s`;
+  hudSpeed.textContent = `${Math.round(ship.speed * 2)} m/s`;
   hudFps.textContent = String(fps);
 
   const sh = Math.round(ship.shield);
@@ -703,6 +677,13 @@ async function boot() {
 }
 
 if ('serviceWorker' in navigator) {
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!reloading) {
+      reloading = true;
+      window.location.reload();
+    }
+  });
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
