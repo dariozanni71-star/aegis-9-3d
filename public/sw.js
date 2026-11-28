@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aegis9-v3';
+const CACHE_NAME = 'aegis9-v4';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

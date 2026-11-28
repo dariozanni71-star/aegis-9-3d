@@ -51,11 +51,10 @@ export class PlayerShip {
     ];
     this.muzzleIndex = 0;
 
-    // Thruster trail particle pool
-    this.trailCount = 120;
-    this.trailParticles = [];
-    this.trailPoints = null;
-    this.trailCursor = 0;
+    // Continuous volumetric plasma plumes (outer jet + inner hot core per nozzle)
+    this.plumes = [];
+    this.plumeTime = 0;
+    this.visualThrust = 0.35; // smoothed 0..1.6 thrust level for smooth color/length transitions
   }
 
   async init(onProgress) {
@@ -97,52 +96,133 @@ export class PlayerShip {
     this.thrusterLight.position.set(0, 0.15, 2.35);
     this.visual.add(this.thrusterLight);
 
-    this._initThrusterTrail();
+    this._initThrusterPlumes();
     this.reset();
   }
 
-  _initThrusterTrail() {
-    const positions = new Float32Array(this.trailCount * 3);
-    const colors = new Float32Array(this.trailCount * 3);
-    for (let i = 0; i < this.trailCount; i++) {
-      positions[i * 3 + 1] = -99999;
-      this.trailParticles.push({
-        pos: new THREE.Vector3(0, -99999, 0),
-        vel: new THREE.Vector3(),
-        life: 0,
-        maxLife: 0.35,
+  _initThrusterPlumes() {
+    const vertexShader = /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      uniform float uTime;
+      uniform float uThrust;
+
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+
+        // Taper smoothly toward the tail (uv.y = 0 at nozzle, 1 at tip)
+        float along = 1.0 - uv.y; // 0 at nozzle mouth, 1 at tail tip
+        float flutter = sin(along * 16.0 - uTime * (22.0 + uThrust * 18.0)) * 0.035 * along * (0.5 + uThrust);
+        pos.x *= (1.0 + flutter);
+        pos.y *= (1.0 + flutter);
+
+        vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `;
+
+    const fragmentShader = /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      uniform float uTime;
+      uniform float uThrust;
+      uniform vec3 uColorBase;
+      uniform vec3 uColorTip;
+      uniform float uIntensity;
+      uniform float uIsCore;
+
+      void main() {
+        // along: 0.0 right at nozzle exit -> 1.0 at far tip
+        float along = 1.0 - vUv.y;
+
+        // Smooth continuous fade from nozzle to tip (no balls/gaps)
+        float lengthFade = pow(1.0 - along, uIsCore > 0.5 ? 2.1 : 1.55);
+        // Tiny soft entry right inside nozzle
+        float entrySoft = smoothstep(0.0, 0.06, along);
+
+        // Soft volumetric edge falloff so cone feels like plasma gas, not solid geometry
+        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+        float edgeFade = pow(ndv, uIsCore > 0.5 ? 1.15 : 1.65);
+
+        // High-speed plasma flow + subtle shock-diamond rings when accelerating / boosting
+        float flow = 0.88 + 0.12 * sin(along * 24.0 - uTime * (28.0 + uThrust * 24.0));
+        float shock = 1.0 + 0.28 * max(0.0, uThrust - 0.55) * pow(max(0.0, sin(along * 18.0 - uTime * 14.0)), 4.0);
+
+        vec3 col = mix(uColorBase, uColorTip, smoothstep(0.05, 0.85, along));
+        float alpha = lengthFade * entrySoft * edgeFade * flow * uIntensity;
+
+        gl_FragColor = vec4(col * shock * (1.0 + uThrust * 0.45), clamp(alpha, 0.0, 1.0));
+      }
+    `;
+
+    // Cone/tapered cylinder anchored at z=0 (nozzle) extending toward +Z (behind ship)
+    // CylinderGeometry default: Y from +0.5 (top) to -0.5 (bottom).
+    // After translate(0, -0.5, 0) -> Y from 0 to -1; rotateX(-PI/2) -> Z from 0 to +1!
+    const outerGeom = new THREE.CylinderGeometry(0.24, 0.015, 1.0, 20, 10, true);
+    outerGeom.translate(0, -0.5, 0);
+    outerGeom.rotateX(-Math.PI / 2);
+
+    const coreGeom = new THREE.CylinderGeometry(0.13, 0.008, 1.0, 16, 8, true);
+    coreGeom.translate(0, -0.5, 0);
+    coreGeom.rotateX(-Math.PI / 2);
+
+    const nozzlePositions = [
+      new THREE.Vector3(-0.78, 0.10, 2.04),
+      new THREE.Vector3(0.78, 0.10, 2.04),
+    ];
+
+    for (const pos of nozzlePositions) {
+      const outerMat = new THREE.ShaderMaterial({
+        vertexShader,
+        fragmentShader,
+        uniforms: {
+          uTime: { value: 0 },
+          uThrust: { value: 0.35 },
+          uColorBase: { value: new THREE.Color(0x38d9ff) },
+          uColorTip: { value: new THREE.Color(0x0c58d6) },
+          uIntensity: { value: 0.92 },
+          uIsCore: { value: 0.0 },
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        toneMapped: false,
       });
+
+      const coreMat = new THREE.ShaderMaterial({
+        vertexShader,
+        fragmentShader,
+        uniforms: {
+          uTime: { value: 0 },
+          uThrust: { value: 0.35 },
+          uColorBase: { value: new THREE.Color(0xd8f8ff) },
+          uColorTip: { value: new THREE.Color(0x38b6ff) },
+          uIntensity: { value: 1.0 },
+          uIsCore: { value: 1.0 },
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+
+      const outerMesh = new THREE.Mesh(outerGeom, outerMat);
+      outerMesh.position.copy(pos);
+      this.visual.add(outerMesh);
+
+      const coreMesh = new THREE.Mesh(coreGeom, coreMat);
+      coreMesh.position.copy(pos);
+      this.visual.add(coreMesh);
+
+      this.plumes.push({ outerMesh, outerMat, coreMesh, coreMat });
     }
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-    const glowCanvas = document.createElement('canvas');
-    glowCanvas.width = 64;
-    glowCanvas.height = 64;
-    const gctx = glowCanvas.getContext('2d');
-    const g = gctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-    g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.3, 'rgba(90,225,255,0.85)');
-    g.addColorStop(0.7, 'rgba(20,130,255,0.28)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    gctx.fillStyle = g;
-    gctx.fillRect(0, 0, 64, 64);
-    const trailTex = new THREE.CanvasTexture(glowCanvas);
-
-    const mat = new THREE.PointsMaterial({
-      size: 1.05,
-      map: trailTex,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-
-    this.trailPoints = new THREE.Points(geom, mat);
-    this.trailPoints.frustumCulled = false;
-    this.scene.add(this.trailPoints);
   }
 
   reset() {
@@ -266,9 +346,9 @@ export class PlayerShip {
       this.shield = Math.min(this.maxShield, this.shield + 7.5 * dt);
     }
 
-    // 3. Thruster bloom & particle trail
+    // 3. Thruster bloom & continuous volumetric plasma plumes
     const speedRatio = this.speed / this.maxSpeed;
-    this._updateThrusters(dt, speedRatio, this.isBoosting);
+    this._updateThrusters(dt, speedRatio, this.isBoosting, input.throttle);
 
     // 4. Third-person cinematic chase camera (closer so Aegis-9 PBR details pop clearly on mobile)
     const isPortrait = window.innerHeight > window.innerWidth;
@@ -306,57 +386,80 @@ export class PlayerShip {
     this.camera.lookAt(this.camLookTarget);
   }
 
-  _updateThrusters(dt, speedRatio, isBoosting) {
-    const pulse = 0.92 + Math.sin(performance.now() * 0.03) * 0.08;
-    const glowScale = isBoosting ? 1.55 : 0.85 + speedRatio * 0.4;
+  _updateThrusters(dt, speedRatio, isBoosting, throttleInput = 0) {
+    this.plumeTime += dt;
+    const pulse = 0.95 + Math.sin(this.plumeTime * 36) * 0.05;
+
+    // Distinct thrust regimes:
+    // Brake ~0.12 | Cruise ~0.42 | Accelerate ~0.92 | Turbo ~1.55
+    let targetThrust = 0.42;
+    if (isBoosting) targetThrust = 1.55;
+    else if (throttleInput > 0) targetThrust = 0.92 + Math.max(0, speedRatio - 0.5) * 0.25;
+    else if (throttleInput < 0) targetThrust = 0.14;
+    else targetThrust = 0.25 + Math.min(0.65, speedRatio * 0.48);
+
+    this.visualThrust = THREE.MathUtils.lerp(this.visualThrust, targetThrust, 1 - Math.exp(-7.5 * dt));
+    const th = this.visualThrust;
+
+    // Color transitions:
+    // Cruise: bright cyan (#38d9ff) -> Accel: deeper cobalt blue (#1266ff) -> Turbo: intense deep indigo-blue (#1d36ff)
+    const cCruiseBase = new THREE.Color(0x3ce0ff);
+    const cAccelBase = new THREE.Color(0x1668ff);
+    const cTurboBase = new THREE.Color(0x2840ff);
+
+    const cCruiseTip = new THREE.Color(0x1482e8);
+    const cAccelTip = new THREE.Color(0x0a2ca8);
+    const cTurboTip = new THREE.Color(0x3a1aff);
+
+    const baseCol = new THREE.Color();
+    const tipCol = new THREE.Color();
+    if (th <= 0.95) {
+      const t = THREE.MathUtils.clamp((th - 0.38) / 0.57, 0, 1);
+      baseCol.lerpColors(cCruiseBase, cAccelBase, t);
+      tipCol.lerpColors(cCruiseTip, cAccelTip, t);
+    } else {
+      const t = THREE.MathUtils.clamp((th - 0.95) / 0.6, 0, 1);
+      baseCol.lerpColors(cAccelBase, cTurboBase, t);
+      tipCol.lerpColors(cAccelTip, cTurboTip, t);
+    }
+
+    // Core stays hot bright white-cyan -> electric blue-white on turbo
+    const coreBase = new THREE.Color(0xe6fbff).lerp(new THREE.Color(0xa6ccff), THREE.MathUtils.clamp((th - 0.4) / 1.1, 0, 1));
+    const coreTip = baseCol.clone();
 
     for (const mesh of this.thrusterMeshes) {
-      mesh.scale.set(1, 1, glowScale * pulse);
       if (mesh.material) {
-        mesh.material.emissiveIntensity = (isBoosting ? 4.8 : 2.2 + speedRatio * 1.4) * pulse;
+        mesh.material.emissiveIntensity = (1.9 + th * 1.9) * pulse;
+        if (mesh.material.emissive) mesh.material.emissive.copy(baseCol);
       }
     }
+
     if (this.thrusterLight) {
-      this.thrusterLight.intensity = (isBoosting ? 6.5 : 2.4 + speedRatio * 1.8) * pulse;
-      this.thrusterLight.color.setHex(isBoosting ? 0x8beeff : 0x38d9ff);
+      this.thrusterLight.intensity = (2.0 + th * 3.4) * pulse;
+      this.thrusterLight.color.copy(baseCol);
     }
 
-    // Spawn 2 particles per frame from left & right rear nozzles (scaled x1.22)
-    const fwd = this.getForwardDir();
-    const nozzleOffsets = [
-      new THREE.Vector3(-0.78, 0.10, 2.15),
-      new THREE.Vector3(0.78, 0.10, 2.15),
-    ];
+    // Continuous tapered plume length & width by engine power:
+    // Brake ~0.95u | Cruise ~1.65u | Accel ~2.65u | Turbo ~3.95u
+    const outerLen = (0.72 + th * 2.1) * pulse;
+    const outerWidth = 0.88 + Math.min(0.45, th * 0.28);
+    const coreLen = outerLen * 0.68;
+    const coreWidth = 0.85 + Math.min(0.4, th * 0.25);
 
-    for (const off of nozzleOffsets) {
-      const p = this.trailParticles[this.trailCursor % this.trailCount];
-      this.trailCursor++;
-      const worldPos = off.clone();
-      this.visual.localToWorld(worldPos);
-      p.pos.copy(worldPos);
-      p.vel.copy(fwd).multiplyScalar(-(18 + (isBoosting ? 28 : 0))).add(
-        new THREE.Vector3((Math.random() - 0.5) * 1.8, (Math.random() - 0.5) * 1.8, (Math.random() - 0.5) * 1.8)
-      );
-      p.maxLife = isBoosting ? 0.42 : 0.26;
-      p.life = p.maxLife;
-    }
+    for (const p of this.plumes) {
+      p.outerMesh.scale.set(outerWidth, outerWidth, outerLen);
+      p.outerMat.uniforms.uTime.value = this.plumeTime;
+      p.outerMat.uniforms.uThrust.value = th;
+      p.outerMat.uniforms.uColorBase.value.copy(baseCol);
+      p.outerMat.uniforms.uColorTip.value.copy(tipCol);
+      p.outerMat.uniforms.uIntensity.value = THREE.MathUtils.clamp(0.65 + th * 0.26, 0.55, 1.0);
 
-    const posAttr = this.trailPoints.geometry.attributes.position;
-    const colAttr = this.trailPoints.geometry.attributes.color;
-    for (let i = 0; i < this.trailCount; i++) {
-      const p = this.trailParticles[i];
-      if (p.life > 0) {
-        p.life -= dt;
-        p.pos.addScaledVector(p.vel, dt);
-        const t = Math.max(0, p.life / p.maxLife);
-        posAttr.setXYZ(i, p.pos.x, p.pos.y, p.pos.z);
-        colAttr.setXYZ(i, isBoosting ? 0.65 * t : 0.2 * t, 0.85 * t, 1.0 * t);
-      } else {
-        posAttr.setXYZ(i, 0, -99999, 0);
-        colAttr.setXYZ(i, 0, 0, 0);
-      }
+      p.coreMesh.scale.set(coreWidth, coreWidth, coreLen);
+      p.coreMat.uniforms.uTime.value = this.plumeTime;
+      p.coreMat.uniforms.uThrust.value = th;
+      p.coreMat.uniforms.uColorBase.value.copy(coreBase);
+      p.coreMat.uniforms.uColorTip.value.copy(coreTip);
+      p.coreMat.uniforms.uIntensity.value = THREE.MathUtils.clamp(0.75 + th * 0.22, 0.65, 1.0);
     }
-    posAttr.needsUpdate = true;
-    colAttr.needsUpdate = true;
   }
 }
