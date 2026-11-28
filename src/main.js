@@ -384,40 +384,35 @@ function togglePause() {
   }
 }
 
-async function startGame() {
-  if (isStarting) return;
-  isStarting = true;
-  try {
-    sound.init();
-    if (isTouchDevice) {
-      // Request fullscreen & landscape FIRST so orientation settles before calibrating gyroscope
-      try {
-        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-          await document.documentElement.requestFullscreen();
-        }
-        if (screen.orientation?.lock) {
-          await screen.orientation.lock('landscape').catch(() => {});
-        }
-      } catch {
-        // Ignore if browser restricts fullscreen/orientation lock
-      }
-      await enableGyroSensor();
-    }
-    env.resetAsteroids();
-    ship.reset();
-    combat.reset();
-    input.mouseX = 0;
-    input.mouseY = 0;
-    input.fire = false;
+function startGame() {
+  if (gameState === 'playing') return;
 
-    overlayStart.classList.add('hidden');
-    overlayGameOver.classList.add('hidden');
-    hud.classList.remove('hidden');
-    btnPause.textContent = 'PAUSA';
-    gameState = 'playing';
-    showBanner('SECTOR 01 // ELIMINÁ LOS DRONES CENTINELA');
-  } finally {
-    isStarting = false;
+  // Start immediately and synchronously — never block on fullscreen/orientation promises!
+  try { sound.init(); } catch {}
+  env.resetAsteroids();
+  ship.reset();
+  combat.reset();
+  input.mouseX = 0;
+  input.mouseY = 0;
+  input.fire = false;
+
+  overlayStart.classList.add('hidden');
+  overlayGameOver.classList.add('hidden');
+  hud.classList.remove('hidden');
+  btnPause.textContent = 'PAUSA';
+  gameState = 'playing';
+  showBanner('SECTOR 01 // ELIMINÁ LOS DRONES CENTINELA');
+
+  if (isTouchDevice) {
+    // Non-blocking sensor activation & optional fullscreen
+    enableGyroSensor().catch(() => {});
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen()
+          .then(() => screen.orientation?.lock?.('landscape').catch(() => {}))
+          .catch(() => {});
+      }
+    } catch {}
   }
 }
 
