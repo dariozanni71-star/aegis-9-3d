@@ -27,6 +27,7 @@ const btnMute = document.getElementById('btn-mute');
 const btnPause = document.getElementById('btn-pause');
 const btnGyro = document.getElementById('btn-gyro');
 const btnCalibrate = document.getElementById('btn-calibrate');
+const btnFullscreen = document.getElementById('btn-fullscreen');
 const chTiltDot = document.getElementById('ch-tilt-dot');
 const loadingStatus = document.getElementById('loading-status');
 
@@ -78,9 +79,17 @@ const env = new SpaceEnvironment(scene, renderer);
 const ship = new PlayerShip(scene, camera);
 const combat = new CombatSystem(scene, sound);
 
+// Safe localStorage helpers (never crash in restricted WebViews)
+function readBestScore() {
+  try { return Number(localStorage.getItem(BEST_SCORE_KEY) || 0); } catch { return 0; }
+}
+function saveBestScore(val) {
+  try { localStorage.setItem(BEST_SCORE_KEY, String(val)); } catch {}
+}
+
 // State
 let gameState = 'loading'; // loading | menu | playing | paused | gameover
-let bestScore = Number(localStorage.getItem(BEST_SCORE_KEY) || 0);
+let bestScore = readBestScore();
 let bannerTimer = 0;
 
 // Input state
@@ -100,9 +109,7 @@ const gyroState = {
   enabled: isTouchDevice,
   hasDeviceMotion: false,
 };
-let calibrateTimer = null;
 let sensorWatchdog = null;
-let isStarting = false;
 
 function getScreenAngle() {
   if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number') {
@@ -157,14 +164,6 @@ function calibrateGyro() {
   tiltCtrl.calibrate();
 }
 
-function scheduleCalibrate(delayMs = 550) {
-  if (calibrateTimer) clearTimeout(calibrateTimer);
-  calibrateTimer = setTimeout(() => {
-    calibrateTimer = null;
-    if (tiltCtrl.available) calibrateGyro();
-  }, delayMs);
-}
-
 function handleDeviceMotion(e) {
   const acc = e.accelerationIncludingGravity;
   if (!acc || (acc.x === null && acc.y === null && acc.z === null)) return;
@@ -174,7 +173,7 @@ function handleDeviceMotion(e) {
   if (Math.hypot(ax, ay, az) < 0.5) return;
 
   const wasAvailable = tiltCtrl.available;
-  const ok = tiltCtrl.updateFromGravity(ax, ay, az, getScreenAngle(), 28);
+  const ok = tiltCtrl.updateFromGravity(ax, ay, az, getScreenAngle(), 22);
   if (ok) {
     gyroState.hasDeviceMotion = true;
     if (!wasAvailable) syncMobileControlMode();
@@ -192,7 +191,7 @@ function handleDeviceOrientation(e) {
   const gz = Math.cos(g) * Math.cos(b) * 9.81;
 
   const wasAvailable = tiltCtrl.available;
-  const ok = tiltCtrl.updateFromGravity(gx, gy, gz, getScreenAngle(), 28);
+  const ok = tiltCtrl.updateFromGravity(gx, gy, gz, getScreenAngle(), 22);
   if (ok && !wasAvailable) syncMobileControlMode();
 }
 
@@ -209,7 +208,7 @@ async function enableGyroSensor() {
     window.removeEventListener('deviceorientation', handleDeviceOrientation);
     window.addEventListener('devicemotion', handleDeviceMotion);
     window.addEventListener('deviceorientation', handleDeviceOrientation);
-    scheduleCalibrate(550);
+    tiltCtrl.beginSettle(Date.now(), 2400, false);
 
     // Watchdog: if no valid sensor fires within 1.8s, automatically switch to Joystick so player is never stuck
     if (sensorWatchdog) clearTimeout(sensorWatchdog);
@@ -228,8 +227,11 @@ async function enableGyroSensor() {
 }
 
 function onScreenOrientationChange() {
-  // Do NOT clear tiltCtrl.calibrated mid-rotation; wait until rotation settles then recalibrate cleanly
-  scheduleCalibrate(500);
+  // Resize canvas cleanly across Samsung One UI rotation animation (0ms, 180ms, 480ms)
+  // Note: TiltController auto-detects screenAngleDeg changes and settles once hands stop moving!
+  handleViewportResize();
+  setTimeout(handleViewportResize, 180);
+  setTimeout(handleViewportResize, 480);
 }
 
 window.addEventListener('orientationchange', onScreenOrientationChange);
@@ -239,10 +241,10 @@ syncMobileControlMode();
 
 if (joyZone && joyKnob) {
   let activeTouchId = null;
-  const maxRadius = 46;
 
   const updateJoystick = (clientX, clientY) => {
     const rect = joyZone.getBoundingClientRect();
+    const maxRadius = Math.max(28, rect.width * 0.36);
     const cx = rect.left + rect.width * 0.5;
     const cy = rect.top + rect.height * 0.5;
     let dx = clientX - cx;
@@ -312,6 +314,17 @@ bindTouchHold(btnTouchBoost, 'boost');
 bindTouchHold(btnTouchAccel, 'accel');
 bindTouchHold(btnTouchBrake, 'brake');
 
+function resetTouchState() {
+  touchState.joyX = 0;
+  touchState.joyY = 0;
+  touchState.fire = false;
+  touchState.boost = false;
+  touchState.accel = false;
+  touchState.brake = false;
+  if (joyKnob) joyKnob.style.transform = 'translate(-50%, -50%)';
+  [btnTouchFire, btnTouchBoost, btnTouchAccel, btnTouchBrake].forEach((b) => b?.classList.remove('pressed'));
+}
+
 window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'KeyM') toggleMute();
@@ -344,18 +357,34 @@ if (!isTouchDevice) {
   });
 }
 
-// Safe resize on window resize + fullscreenchange so WebGL never stalls
+// Safe resize on window resize, visualViewport (Telegram/Chrome bar collapse), and fullscreenchange
 function handleViewportResize() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  const w = Math.round(window.visualViewport?.width || window.innerWidth);
+  const h = Math.round(window.visualViewport?.height || window.innerHeight);
   if (w <= 0 || h <= 0) return;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
   composer.setSize(w, h);
 }
+
+function updateFullscreenButton() {
+  if (!btnFullscreen) return;
+  const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  btnFullscreen.textContent = isFs ? 'SALIR' : 'FULL';
+}
+
+function onFullscreenChange() {
+  updateFullscreenButton();
+  handleViewportResize();
+  setTimeout(handleViewportResize, 150);
+  setTimeout(handleViewportResize, 450);
+}
+
 window.addEventListener('resize', handleViewportResize);
-document.addEventListener('fullscreenchange', () => setTimeout(handleViewportResize, 120));
+window.visualViewport?.addEventListener?.('resize', handleViewportResize);
+document.addEventListener('fullscreenchange', onFullscreenChange);
+document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 
 function showBanner(text) {
   bannerMsg.textContent = text;
@@ -372,13 +401,14 @@ function flashDamage() {
 
 function toggleMute() {
   sound.setMuted(!sound.muted);
-  btnMute.textContent = sound.muted ? 'AUDIO: OFF' : 'AUDIO: ON';
+  btnMute.textContent = sound.muted ? 'MUTE' : 'AUDIO';
 }
 
 function togglePause() {
   if (gameState === 'playing') {
     gameState = 'paused';
-    btnPause.textContent = 'REANUDAR';
+    resetTouchState();
+    btnPause.textContent = 'PLAY';
     showBanner('MISIÓN EN PAUSA');
     sound.updateEngine(0, false, false);
   } else if (gameState === 'paused') {
@@ -388,11 +418,61 @@ function togglePause() {
   }
 }
 
+function requestMobileFullscreen() {
+  try {
+    const el = document.documentElement;
+    const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    if (isFs) {
+      screen.orientation?.lock?.('landscape').catch(() => {});
+      return;
+    }
+
+    let fsPromise = null;
+    if (el.requestFullscreen) {
+      try {
+        fsPromise = el.requestFullscreen({ navigationUI: 'hide' });
+      } catch {
+        fsPromise = el.requestFullscreen();
+      }
+    } else if (el.webkitRequestFullscreen) {
+      fsPromise = el.webkitRequestFullscreen();
+    }
+
+    Promise.resolve(fsPromise)
+      .then(() => screen.orientation?.lock?.('landscape').catch(() => {}))
+      .catch(() => screen.orientation?.lock?.('landscape').catch(() => {}))
+      .finally(() => {
+        updateFullscreenButton();
+        handleViewportResize();
+        setTimeout(handleViewportResize, 150);
+        setTimeout(handleViewportResize, 450);
+      });
+  } catch {}
+}
+
+function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      const exitFs = document.exitFullscreen || document.webkitExitFullscreen;
+      Promise.resolve(exitFs?.call(document)).finally(onFullscreenChange);
+    } else {
+      requestMobileFullscreen();
+    }
+  } catch {}
+}
+
 function startGame() {
   if (gameState === 'playing') return;
 
-  // 100% synchronous instant start — NO requestFullscreen / orientation.lock here (freezes WebGL in Android/Telegram tabs!)
+  // 1. Trigger Fullscreen + Landscape synchronously inside the user tap gesture (NON-BLOCKING — never awaits!)
+  if (isTouchDevice) {
+    requestMobileFullscreen();
+    enableGyroSensor().catch(() => {});
+  }
+
+  // 2. Immediately enter active flight on the VERY FIRST tap
   try { sound.init(); } catch {}
+  resetTouchState();
   env.resetAsteroids();
   ship.reset();
   combat.reset();
@@ -404,22 +484,20 @@ function startGame() {
   overlayGameOver.classList.add('hidden');
   hud.classList.remove('hidden');
   btnPause.textContent = 'PAUSA';
+  updateFullscreenButton();
   gameState = 'playing';
   showBanner('SECTOR 01 // ELIMINÁ LOS DRONES CENTINELA');
-
-  if (isTouchDevice) {
-    enableGyroSensor().catch(() => {});
-  }
 }
 
 function triggerGameOver() {
   if (gameState === 'gameover') return;
   gameState = 'gameover';
+  resetTouchState();
   sound.updateEngine(0, false, false);
 
   if (combat.score > bestScore) {
     bestScore = combat.score;
-    localStorage.setItem(BEST_SCORE_KEY, String(bestScore));
+    saveBestScore(bestScore);
   }
 
   finalScore.textContent = String(combat.score);
@@ -435,6 +513,7 @@ btnStart.addEventListener('click', startGame);
 btnRestart.addEventListener('click', startGame);
 btnMute.addEventListener('click', toggleMute);
 btnPause.addEventListener('click', togglePause);
+btnFullscreen?.addEventListener('click', toggleFullscreen);
 btnGyro?.addEventListener('click', () => {
   gyroState.enabled = !gyroState.enabled;
   if (gyroState.enabled) {
@@ -565,11 +644,11 @@ function readKeyboardInput() {
   input.throttle = touchThrottle !== 0 ? touchThrottle : kbThrottle;
 
   if (isTouchDevice && gyroState.enabled && tiltCtrl.available) {
-    input.yaw = kbYaw + tiltCtrl.yaw * 1.15;
-    input.pitch = kbPitch + tiltCtrl.pitch * 1.1;
+    input.yaw = kbYaw + tiltCtrl.yaw * 1.3;
+    input.pitch = kbPitch + tiltCtrl.pitch * 1.25;
   } else {
-    input.yaw = kbYaw - touchState.joyX * 1.15;
-    input.pitch = kbPitch - touchState.joyY * 1.05;
+    input.yaw = kbYaw - touchState.joyX * 1.25;
+    input.pitch = kbPitch - touchState.joyY * 1.15;
   }
 
   // Visual live feedback dot inside crosshair so player immediately sees both tilt axes
@@ -651,13 +730,17 @@ function animate(now) {
   composer.render();
 }
 
-// Bootstrap assets
+// Bootstrap assets in parallel for faster mobile load
 async function boot() {
   btnStart.disabled = true;
+  btnStart.textContent = 'CARGANDO...';
   try {
-    await env.init((msg) => { loadingStatus.textContent = msg; });
-    await ship.init((msg) => { loadingStatus.textContent = msg; });
+    await Promise.all([
+      env.init((msg) => { loadingStatus.textContent = msg; }),
+      ship.init((msg) => { loadingStatus.textContent = msg; }),
+    ]);
     loadingStatus.textContent = 'Listo para desplegar — Aegis-9 operativa';
+    btnStart.textContent = 'INICIAR DESPLIEGUE';
     btnStart.disabled = false;
     gameState = 'menu';
     requestAnimationFrame(animate);
@@ -667,14 +750,8 @@ async function boot() {
   }
 }
 
+// Register passive SW silently — NEVER reload on controllerchange (would kill fullscreen on 1st tap!)
 if ('serviceWorker' in navigator) {
-  let reloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!reloading) {
-      reloading = true;
-      window.location.reload();
-    }
-  });
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
