@@ -104,8 +104,8 @@ export class CombatSystem {
       ring,
       hp: 2 + Math.floor(waveNum * 0.6),
       maxHp: 2 + Math.floor(waveNum * 0.6),
-      speed: 14 + waveNum * 2.2,
-      fireTimer: 1.5 + Math.random() * 2.2,
+      speed: 6 + waveNum * 1.2,
+      fireTimer: 2.2 + Math.random() * 2.2,
       orbitAngle: Math.random() * Math.PI * 2,
       radius: 2.3,
     });
@@ -142,8 +142,8 @@ export class CombatSystem {
 
       this.playerBolts.push({
         mesh,
-        vel: dir.multiplyScalar(220 + ship.speed),
-        life: 1.5,
+        vel: dir.multiplyScalar(155 + ship.speed),
+        life: 1.9,
       });
     }
     this.sound.playLaser();
@@ -258,8 +258,8 @@ export class CombatSystem {
         const dir = shipPos.clone().sub(e.mesh.position).normalize();
         this.enemyBolts.push({
           mesh: boltMesh,
-          vel: dir.multiplyScalar(92 + this.wave * 8),
-          life: 2.6,
+          vel: dir.multiplyScalar(48 + this.wave * 4),
+          life: 3.4,
         });
       }
 

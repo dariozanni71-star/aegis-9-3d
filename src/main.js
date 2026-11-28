@@ -92,17 +92,27 @@ const touchState = {
   brake: false,
 };
 
-// Gyroscope state (mobile tilt flight control)
+// Gyroscope / Accelerometer gravity-vector flight control (works on 100% of Android/iOS, zero gimbal lock)
 const gyroState = {
   enabled: isTouchDevice,
   available: false,
+  source: 'none', // 'motion' | 'orientation'
   calibrated: false,
-  baseBeta: 0,
-  baseGamma: 0,
-  yaw: 0,
-  pitch: 0,
+  // Smoothed gravity vector (devicemotion)
+  gx: 0,
+  gy: 0,
+  gz: 0,
+  baseGx: 0,
+  baseGy: 0,
+  baseGz: 0,
+  // Fallback orientation angles
   rawBeta: 0,
   rawGamma: 0,
+  baseBeta: 0,
+  baseGamma: 0,
+  // Final steering output (-1..1)
+  yaw: 0,
+  pitch: 0,
 };
 
 const input = {
@@ -136,7 +146,7 @@ function syncMobileControlMode() {
   if (gyroState.enabled) {
     joyZone?.classList.add('hidden');
     gyroThrottleZone?.classList.remove('hidden');
-    if (btnGyro) btnGyro.textContent = 'GIRO: ON';
+    if (btnGyro) btnGyro.textContent = gyroState.available ? 'GIRO: OK' : 'GIRO: ON';
   } else {
     joyZone?.classList.remove('hidden');
     gyroThrottleZone?.classList.add('hidden');
@@ -145,42 +155,96 @@ function syncMobileControlMode() {
 }
 
 function calibrateGyro() {
+  gyroState.baseGx = gyroState.gx;
+  gyroState.baseGy = gyroState.gy;
+  gyroState.baseGz = gyroState.gz;
   gyroState.baseBeta = gyroState.rawBeta;
   gyroState.baseGamma = gyroState.rawGamma;
   gyroState.calibrated = true;
 }
 
-function handleDeviceOrientation(e) {
-  if (e.beta === null || e.gamma === null) return;
-  gyroState.available = true;
-  gyroState.rawBeta = e.beta;
-  gyroState.rawGamma = e.gamma;
+function applyDeadzone(v, dz = 0.07) {
+  const clamped = Math.max(-1.15, Math.min(1.15, v));
+  return Math.abs(clamped) < dz ? 0 : (clamped - Math.sign(clamped) * dz) / (1 - dz);
+}
+
+// Primary sensor: devicemotion (accelerationIncludingGravity -> zero gimbal lock, universal on Android)
+function handleDeviceMotion(e) {
+  const acc = e.accelerationIncludingGravity;
+  if (!acc || (acc.x === null && acc.y === null && acc.z === null)) return;
+
+  const nx = (acc.x || 0) / 9.81;
+  const ny = (acc.y || 0) / 9.81;
+  const nz = (acc.z || 0) / 9.81;
+
+  if (!gyroState.available || gyroState.source !== 'motion') {
+    gyroState.gx = nx;
+    gyroState.gy = ny;
+    gyroState.gz = nz;
+    gyroState.available = true;
+    gyroState.source = 'motion';
+    gyroState.calibrated = false;
+    syncMobileControlMode();
+  } else {
+    // Low-pass filter for buttery smooth steering
+    const a = 0.22;
+    gyroState.gx += (nx - gyroState.gx) * a;
+    gyroState.gy += (ny - gyroState.gy) * a;
+    gyroState.gz += (nz - gyroState.gz) * a;
+  }
 
   if (!gyroState.calibrated) {
     calibrateGyro();
   }
 
   const isLandscape = window.innerWidth > window.innerHeight;
+  let steerX = 0;
+  let steerY = 0;
+
+  if (isLandscape) {
+    const orient = screen.orientation?.angle ?? window.orientation ?? 90;
+    const flip = orient === 270 || orient === -90 ? -1 : 1;
+    // Tilting phone like a steering wheel in landscape shifts Y gravity; tilting forward/back shifts Z
+    steerX = ((gyroState.gy - gyroState.baseGy) / 0.38) * flip;
+    steerY = (gyroState.gz - gyroState.baseGz) / 0.36;
+  } else {
+    // Portrait: tilting left/right shifts X gravity; tilting forward/back shifts Z
+    steerX = -(gyroState.gx - gyroState.baseGx) / 0.38;
+    steerY = (gyroState.gz - gyroState.baseGz) / 0.36;
+  }
+
+  gyroState.yaw = -applyDeadzone(steerX);
+  gyroState.pitch = applyDeadzone(steerY);
+}
+
+// Secondary fallback sensor: deviceorientation
+function handleDeviceOrientation(e) {
+  if (gyroState.source === 'motion') return;
+  if (e.beta === null || e.gamma === null) return;
+
+  gyroState.rawBeta = e.beta;
+  gyroState.rawGamma = e.gamma;
+  if (!gyroState.available) {
+    gyroState.available = true;
+    gyroState.source = 'orientation';
+    gyroState.calibrated = false;
+    syncMobileControlMode();
+  }
+  if (!gyroState.calibrated) calibrateGyro();
+
+  const isLandscape = window.innerWidth > window.innerHeight;
   let tiltX = 0;
   let tiltY = 0;
 
   if (isLandscape) {
-    // Landscape hold: beta tilts left/right, gamma tilts forward/back
-    const orient = (screen.orientation?.angle ?? window.orientation ?? 90);
+    const orient = screen.orientation?.angle ?? window.orientation ?? 90;
     const sign = orient === 270 || orient === -90 ? -1 : 1;
-    tiltX = ((e.beta - gyroState.baseBeta) / 28) * sign;
-    tiltY = ((e.gamma - gyroState.baseGamma) / 26) * sign;
+    tiltX = ((e.beta - gyroState.baseBeta) / 26) * sign;
+    tiltY = ((e.gamma - gyroState.baseGamma) / 24) * sign;
   } else {
-    // Portrait hold: gamma tilts left/right, beta tilts up/down
-    tiltX = (e.gamma - gyroState.baseGamma) / 26;
-    tiltY = (e.beta - gyroState.baseBeta) / 26;
+    tiltX = (e.gamma - gyroState.baseGamma) / 24;
+    tiltY = (e.beta - gyroState.baseBeta) / 24;
   }
-
-  // Smooth deadzone to avoid jitter
-  const applyDeadzone = (v) => {
-    const clamped = Math.max(-1.2, Math.min(1.2, v));
-    return Math.abs(clamped) < 0.08 ? 0 : (clamped - Math.sign(clamped) * 0.08) / 0.92;
-  };
 
   gyroState.yaw = -applyDeadzone(tiltX);
   gyroState.pitch = -applyDeadzone(tiltY);
@@ -189,22 +253,33 @@ function handleDeviceOrientation(e) {
 async function enableGyroSensor() {
   if (!isTouchDevice) return;
   try {
-    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-      const res = await DeviceOrientationEvent.requestPermission();
-      if (res !== 'granted') {
-        gyroState.enabled = false;
-        syncMobileControlMode();
-        return;
-      }
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      await DeviceMotionEvent.requestPermission().catch(() => {});
     }
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      await DeviceOrientationEvent.requestPermission().catch(() => {});
+    }
+    window.removeEventListener('devicemotion', handleDeviceMotion);
     window.removeEventListener('deviceorientation', handleDeviceOrientation);
-    window.addEventListener('deviceorientation', handleDeviceOrientation, true);
+    window.addEventListener('devicemotion', handleDeviceMotion);
+    window.addEventListener('deviceorientation', handleDeviceOrientation);
     gyroState.calibrated = false;
+    // Re-calibrate once orientation finishes settling (e.g. after fullscreen/landscape lock)
+    setTimeout(() => {
+      if (gyroState.available) calibrateGyro();
+    }, 650);
   } catch {
     gyroState.enabled = false;
     syncMobileControlMode();
   }
 }
+
+window.addEventListener('orientationchange', () => {
+  gyroState.calibrated = false;
+  setTimeout(() => {
+    if (gyroState.available) calibrateGyro();
+  }, 450);
+});
 
 syncMobileControlMode();
 

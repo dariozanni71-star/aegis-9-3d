@@ -15,12 +15,12 @@ export class PlayerShip {
     this.thrusterMeshes = [];
     this.thrusterLight = null;
 
-    // Flight state
-    this.speed = 26;
-    this.minSpeed = 6;
-    this.cruiseSpeed = 30;
-    this.maxSpeed = 62;
-    this.boostSpeed = 108;
+    // Flight state (tactical, readable & enjoyable speed curve)
+    this.speed = 11;
+    this.minSpeed = 3;
+    this.cruiseSpeed = 11;
+    this.maxSpeed = 24;
+    this.boostSpeed = 44;
 
     this.shield = 100;
     this.maxShield = 100;
@@ -300,21 +300,21 @@ export class PlayerShip {
     } else {
       this.boostEnergy = Math.min(100, this.boostEnergy + 18 * dt);
       let targetSpeed = this.speed;
-      if (input.throttle > 0) targetSpeed = Math.min(this.maxSpeed, this.speed + 42 * dt);
-      else if (input.throttle < 0) targetSpeed = Math.max(this.minSpeed, this.speed - 46 * dt);
-      else targetSpeed = THREE.MathUtils.lerp(this.speed, this.cruiseSpeed, 1 - Math.exp(-0.8 * dt));
+      if (input.throttle > 0) targetSpeed = Math.min(this.maxSpeed, this.speed + 18 * dt);
+      else if (input.throttle < 0) targetSpeed = Math.max(this.minSpeed, this.speed - 22 * dt);
+      else targetSpeed = THREE.MathUtils.lerp(this.speed, this.cruiseSpeed, 1 - Math.exp(-1.1 * dt));
       this.speed = targetSpeed;
     }
 
-    // 2. Smooth 360° Steering (Keyboard + gentle Mouse steering)
-    const yawInput = input.yaw + input.mouseX * -1.15;
-    const pitchInput = input.pitch + input.mouseY * -0.95;
+    // 2. Smooth 360° Steering (Gyroscope / Keyboard / Mouse)
+    const yawInput = input.yaw + input.mouseX * -1.0;
+    const pitchInput = input.pitch + input.mouseY * -0.85;
     const rollInput = input.roll;
 
-    const damp = 1 - Math.exp(-8.5 * dt);
-    this.yawVel = THREE.MathUtils.lerp(this.yawVel, yawInput * 1.65, damp);
-    this.pitchVel = THREE.MathUtils.lerp(this.pitchVel, pitchInput * 1.35, damp);
-    this.rollVel = THREE.MathUtils.lerp(this.rollVel, rollInput * 2.4, damp);
+    const damp = 1 - Math.exp(-7.5 * dt);
+    this.yawVel = THREE.MathUtils.lerp(this.yawVel, yawInput * 1.25, damp);
+    this.pitchVel = THREE.MathUtils.lerp(this.pitchVel, pitchInput * 1.05, damp);
+    this.rollVel = THREE.MathUtils.lerp(this.rollVel, rollInput * 2.0, damp);
 
     const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.yawVel * dt);
     const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), this.pitchVel * dt);
