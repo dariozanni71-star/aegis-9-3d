@@ -344,14 +344,18 @@ if (!isTouchDevice) {
   });
 }
 
-window.addEventListener('resize', () => {
+// Safe resize on window resize + fullscreenchange so WebGL never stalls
+function handleViewportResize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
+  if (w <= 0 || h <= 0) return;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
   composer.setSize(w, h);
-});
+}
+window.addEventListener('resize', handleViewportResize);
+document.addEventListener('fullscreenchange', () => setTimeout(handleViewportResize, 120));
 
 function showBanner(text) {
   bannerMsg.textContent = text;
@@ -387,7 +391,7 @@ function togglePause() {
 function startGame() {
   if (gameState === 'playing') return;
 
-  // Start immediately and synchronously — never block on fullscreen/orientation promises!
+  // 100% synchronous instant start — NO requestFullscreen / orientation.lock here (freezes WebGL in Android/Telegram tabs!)
   try { sound.init(); } catch {}
   env.resetAsteroids();
   ship.reset();
@@ -404,15 +408,7 @@ function startGame() {
   showBanner('SECTOR 01 // ELIMINÁ LOS DRONES CENTINELA');
 
   if (isTouchDevice) {
-    // Non-blocking sensor activation & optional fullscreen
     enableGyroSensor().catch(() => {});
-    try {
-      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-        document.documentElement.requestFullscreen()
-          .then(() => screen.orientation?.lock?.('landscape').catch(() => {}))
-          .catch(() => {});
-      }
-    } catch {}
   }
 }
 

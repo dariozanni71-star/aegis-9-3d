@@ -150,10 +150,8 @@ html, body {
 
 .hud-panel {
   position: fixed;
-  background: var(--bg-glass);
+  background: rgba(7, 13, 24, 0.78);
   border: 1px solid var(--border-glass);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   padding: 10px 14px;
   border-radius: 8px;
   box-shadow: 0 0 24px rgba(0, 0, 0, 0.45), inset 0 0 12px rgba(56, 217, 255, 0.06);
@@ -344,16 +342,14 @@ html, body {
   max-width: 90vw;
 }
 
-/* Overlays */
+/* Overlays (sin backdrop-filter para evitar congelamiento del compositor WebGL en Android) */
 .overlay {
   position: fixed;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at center, rgba(6, 14, 28, 0.42) 0%, rgba(2, 5, 12, 0.85) 100%);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: radial-gradient(circle at center, rgba(6, 14, 28, 0.52) 0%, rgba(2, 5, 12, 0.88) 100%);
   z-index: 40;
   padding: 14px;
 }
@@ -572,9 +568,7 @@ html, body {
   letter-spacing: 0.1em;
   color: #eaf8ff;
   border: 1.5px solid rgba(56, 217, 255, 0.55);
-  background: rgba(10, 24, 44, 0.68);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(10, 24, 44, 0.78);
   touch-action: none;
   padding: 0 14px;
   height: 54px;
