@@ -1,0 +1,134 @@
+name: Build Android APK (AEGIS-9)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "src/**"
+      - "public/**"
+      - "index.html"
+      - "capacitor.config.json"
+      - ".github/workflows/build-apk.yml"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install web dependencies & build dist
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install Capacitor Android in cloud runner
+        run: |
+          npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npx cap add android
+
+      - name: Configure native fullscreen, landscape lock, keep-screen-on & Aegis-9 icon
+        run: |
+          python3 - << 'PY'
+          import os, re, shutil
+          from pathlib import Path
+
+          # 1. AndroidManifest.xml -> lock sensorLandscape + hardwareAccelerated
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          xml = manifest_path.read_text(encoding="utf-8")
+          if 'android:screenOrientation=' not in xml:
+              xml = xml.replace(
+                  'android:launchMode="singleTask"',
+                  'android:launchMode="singleTask"\n            android:screenOrientation="sensorLandscape"\n            android:hardwareAccelerated="true"'
+              )
+          manifest_path.write_text(xml, encoding="utf-8")
+
+          # 2. MainActivity.java -> Immersive sticky fullscreen + KEEP_SCREEN_ON
+          main_act = Path("android/app/src/main/java/com/dariozanni/aegis9/MainActivity.java")
+          main_act.write_text("""package com.dariozanni.aegis9;
+
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      WindowManager.LayoutParams lp = getWindow().getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      getWindow().setAttributes(lp);
+                  }
+                  hideSystemUI();
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) {
+                      hideSystemUI();
+                  }
+              }
+
+              private void hideSystemUI() {
+                  View decorView = getWindow().getDecorView();
+                  decorView.setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_FULLSCREEN
+                  );
+              }
+          }
+          """, encoding="utf-8")
+
+          # 3. Replace launcher icons with Aegis-9 icon-512.png
+          res_dir = Path("android/app/src/main/res")
+          icon_src = Path("public/icon-512.png")
+          if icon_src.exists():
+              for mip in res_dir.glob("mipmap-*"):
+                  for name in ["ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"]:
+                      target = mip / name
+                      if target.exists():
+                          shutil.copyfile(icon_src, target)
+              # Remove adaptive icon XMLs so Android uses our crisp PNG icon directly without green background
+              for xml_icon in (res_dir / "mipmap-anydpi-v26").glob("*.xml"):
+                  xml_icon.unlink()
+
+          print("Android native customization applied OK!")
+          PY
+
+      - name: Sync Capacitor assets & build APK
+        run: |
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../AEGIS-9.apk
+          ls -lh ../AEGIS-9.apk
+
+      - name: Upload AEGIS-9.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AEGIS-9-APK
+          path: AEGIS-9.apk
+          retention-days: 30

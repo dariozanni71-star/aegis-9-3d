@@ -1,0 +1,9 @@
+{
+  "appId": "com.dariozanni.aegis9",
+  "appName": "AEGIS-9",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#02040a",
+    "allowMixedContent": false
+  }
+}
